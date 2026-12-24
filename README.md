@@ -2,7 +2,7 @@
 
 The Linux desktop app for quietbox, which gets past DPI-based site blocking. It
 tests which method works on your connection, then a background service applies it
-to outgoing HTTP/HTTPS connections and sends DNS through the server you picked.
+to outgoing HTTP/HTTPS, QUIC and Discord voice connections and sends DNS through the server you picked.
 
 The UI is in Turkish only.
 

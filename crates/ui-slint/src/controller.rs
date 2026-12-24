@@ -2,7 +2,7 @@
 //! properties back.
 use crate::{App, CategoryRow, DnsOption, DnsRow, Link, MainWindow, Phase, ProfileRow, SiteRow, Theme, palette, turkish::{self, SCAN_PROFILE}};
 use blockcheck::{Event, Report, Route, Runner, Status};
-use core_engine::{config::Profile, strategy::{Kind, Split, Strategy}};
+use core_engine::{config::Profile, strategy::{Kind, Split, Strategy, UdpMode}};
 use dns_resolver::{BenchResult, Protocol, Server};
 use platform_linux::{helper::{self, Helper}, service, status};
 use quietbox_common::{CUSTOM, Config, clean_domain};
@@ -667,8 +667,12 @@ fn mode(p: &Profile) -> String {
         Split::FakedDisorder => "Fakeddisorder",
         Split::HostFake => "Hostfakesplit",
     };
+    let udp = |u| match u {
+        UdpMode::IpFrag => "Ipfrag2",
+        UdpMode::Tamper => "Tamper",
+    };
     let kind = match &p.strategy.kind {
-        Kind::Packet(s) => s.fake.then_some("Fake").into_iter().chain(s.split.map(split)).collect::<Vec<_>>().join(" + "),
+        Kind::Packet(s) => s.fake.then_some("Fake").into_iter().chain(s.split.map(split)).chain(s.udp.map(udp)).collect::<Vec<_>>().join(" + "),
         Kind::Stream(_) => "Stream split".into(),
     };
     format!("{} · {kind}", if p.name == SCAN_PROFILE { "Otomatik" } else { "Özel" })
@@ -698,6 +702,7 @@ mod tests {
         let p = |name: &str, s: &str| Profile { name: name.into(), strategy: s.parse().unwrap(), domains: vec![] };
         assert_eq!(mode(&p(SCAN_PROFILE, "--dpi-desync=multidisorder")), "Otomatik · Multidisorder");
         assert_eq!(mode(&p("x", "--dpi-desync=fake,multisplit --dpi-desync-ttl=3")), "Özel · Fake + Multisplit");
+        assert_eq!(mode(&p("x", "--dpi-desync=multisplit,ipfrag2")), "Özel · Multisplit + Ipfrag2");
     }
 
     #[test]

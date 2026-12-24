@@ -1,10 +1,13 @@
-//! Diverts the first packets of outgoing HTTP/HTTPS connections to our queue. The rules use
-//! `bypass`, so traffic flows normally when nobody is listening. Also sends DNS to our stub.
+//! Diverts the first packets of outgoing HTTP/HTTPS, QUIC and Discord voice connections to our
+//! queue. The rules use `bypass`, so traffic flows normally when nobody is listening. Also sends DNS
+//! to our stub.
 use std::{io::{self, Write}, net::IpAddr, process::{Command, Stdio}};
 
 pub const QUEUE: u16 = 2054;
 /// Set on packets we inject so they are not queued again.
 pub const MARK: u32 = 0x4000_0000;
+/// Not queued again either, but seen by conntrack.
+pub const MARK_TRACKED: u32 = MARK | 0x2000_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -37,7 +40,8 @@ fn nft_rules(dns: Option<Dns>) -> String {
         }
     }
     // After NAT (priority 102). Injected packets skip conntrack, which would otherwise see fakes
-    // as invalid and the ICMP errors of low-TTL fakes as related to the connection.
+    // as invalid and the ICMP errors of low-TTL fakes as related to the connection. UDP behind our
+    // NAT, such as from containers, is left alone: conntrack could not map the replies back.
     format!(
         "table inet quietbox {{}}
 delete table inet quietbox
@@ -45,10 +49,11 @@ table inet quietbox {{
   chain post {{
     type filter hook postrouting priority 102; policy accept;
     oifname != \"lo\" meta mark & {MARK:#x} == 0 tcp dport {{ 80, 443 }} ct original packets 1-9 queue num {QUEUE} bypass
+    oifname != \"lo\" meta mark & {MARK:#x} == 0 udp dport {{ 443, 19294-19344, 50000-50100 }} ct status & snat == 0 ct original packets 1-9 queue num {QUEUE} bypass
   }}
   chain out {{
     type filter hook output priority -402; policy accept;
-    meta mark & {MARK:#x} != 0 notrack
+    meta mark & {MARK_TRACKED:#x} == {MARK:#x} notrack
   }}
   chain pre {{
     type filter hook prerouting priority -102; policy accept;
@@ -82,8 +87,8 @@ fn ipt_rules(dns: Option<(u16, Option<IpAddr>)>) -> [(&'static str, &'static str
         ["tcp", "udp"].map(|p| format!("! -o lo {except}-p {p} --dport 53 -j REDIRECT --to-ports {port}")).to_vec()
     });
     [
-        ("mangle", "POSTROUTING", vec![format!("! -o lo -p tcp -m multiport --dports 80,443 -m connbytes --connbytes-dir original --connbytes-mode packets --connbytes 1:9 -m mark ! --mark {m} -j NFQUEUE --queue-num {QUEUE} --queue-bypass")]),
-        ("raw", "OUTPUT", vec![format!("-m mark --mark {m} -j CT --notrack")]),
+        ("mangle", "POSTROUTING", [("tcp", "80,443"), ("udp", "443,19294:19344,50000:50100 -m addrtype --src-type LOCAL")].map(|(p, ports)| format!("! -o lo -p {p} -m multiport --dports {ports} -m connbytes --connbytes-dir original --connbytes-mode packets --connbytes 1:9 -m mark ! --mark {m} -j NFQUEUE --queue-num {QUEUE} --queue-bypass")).to_vec()),
+        ("raw", "OUTPUT", vec![format!("-m mark --mark {MARK:#x}/{MARK_TRACKED:#x} -j CT --notrack")]),
         ("nat", "OUTPUT", redirect),
     ]
 }
