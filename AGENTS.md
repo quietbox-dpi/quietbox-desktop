@@ -8,6 +8,7 @@
 
 # Conventions
 
+- Commits: use Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `style:`, `test:`) with an imperative, lowercase subject, e.g. `feat: add category-based blockcheck probes` or `refactor: extract shared config to quietbox-common`.
 - `blockcheck` domains are only test probes. When Setup saves the `Automatic` profile, its domain list stays **empty**, which means all sites.
 - The UI is Turkish only. Its own text is written in place; category names and errors from other crates are translated in `crates/ui-slint/src/turkish.rs`. Keep `quietbox-core` and `quietbox-common` language-neutral.
 - Leave `DNS`, `DoH`, `DoT` and the CLI flags in "Teknik detaylar" untranslated.
