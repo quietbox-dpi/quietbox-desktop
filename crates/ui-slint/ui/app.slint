@@ -1,0 +1,526 @@
+import { ScrollView } from "std-widgets.slint";
+import { Palette, Theme } from "theme.slint";
+import { Button, Card, Field, Icon, Label, Muted, Pill, Press, Title } from "widgets.slint";
+
+export { Theme, Palette }
+
+export enum Link { disconnected, connecting, connected, bypassing }
+export enum Phase { idle, dns, sites, strategies, service, done }
+
+export struct ProfileRow { name: string, strategy: string, domains: string, active: bool }
+export struct DnsRow { name: string, spec: string, protocol: string, latency: string, bar: float, poisoned: bool, failed: bool, selected: bool, best: bool, custom: bool }
+// state: 0 waiting, 1 reachable, 2 blocked by DPI, 3 other failure
+export struct SiteRow { domain: string, status: string, state: int }
+
+export global App {
+    in-out property <int> page;
+    // the setup screen replaces everything else
+    in-out property <bool> setup;
+    in property <bool> installed;
+    in property <Link> link;
+    in property <string> notice;
+    in property <string> profile;
+    in property <string> strategy;
+    in property <string> dns-name;
+    in property <string> dns-latency;
+    in property <[ProfileRow]> profiles;
+    in property <[DnsRow]> servers;
+    in property <bool> benchmarking;
+    in property <Phase> phase;
+    in property <[SiteRow]> sites;
+    in property <float> progress;
+    in property <string> trying;
+    in property <string> result;
+    in property <[color]> accents;
+
+    callback toggle();
+    callback open-setup();
+    callback uninstall();
+    callback dismiss();
+    callback select-profile(int);
+    // index -1 adds a profile
+    callback save-profile(int, string, string, string);
+    callback delete-profile(int);
+    callback benchmark();
+    callback use-dns(string);
+    callback add-dns(string);
+    callback remove-dns(string);
+    callback scan();
+    callback cancel-scan();
+    callback add-site(string);
+    callback remove-site(string);
+    callback set-accent(color);
+}
+
+component Page inherits ScrollView {
+    in property <string> title;
+    in property <string> subtitle;
+    content-width: self.visible-width;
+    content-height: max(self.visible-height, body.preferred-height);
+    body := VerticalLayout {
+        width: root.visible-width;
+        padding: root.visible-width < 560px ? 16px : 28px;
+        spacing: 16px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 4px;
+            Title { text: root.title; }
+            Muted { text: root.subtitle; }
+        }
+        @children
+    }
+}
+
+component Dashboard inherits ScrollView {
+    property <bool> on: App.link == Link.connected || App.link == Link.bypassing;
+    property <bool> busy: App.link == Link.connecting;
+    content-width: self.visible-width;
+    content-height: max(self.visible-height, body.preferred-height);
+    body := VerticalLayout {
+        width: root.visible-width;
+        height: root.content-height;
+        padding: 24px;
+        spacing: 12px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Press {
+                width: 168px;
+                height: 168px;
+                border-radius: 84px;
+                label: root.on || root.busy ? "Disconnect" : "Connect";
+                clicked => { App.toggle(); }
+                // the ring closes when a blocked site has opened
+                Path {
+                    property <angle> start: root.busy ? 360deg * mod(animation-tick() / 1.4s, 1) : -90deg;
+                    property <angle> sweep: root.busy ? 90deg : App.link == Link.bypassing ? 359.9deg : root.on ? 270deg : 0deg;
+                    viewbox-width: 168;
+                    viewbox-height: 168;
+                    stroke: Theme.p.accent;
+                    stroke-width: 6px;
+                    stroke-line-cap: round;
+                    visible: root.on || root.busy;
+                    MoveTo { x: 84 + 80 * cos(start); y: 84 + 80 * sin(start); }
+                    ArcTo {
+                        x: 84 + 80 * cos(start + sweep);
+                        y: 84 + 80 * sin(start + sweep);
+                        radius-x: 80;
+                        radius-y: 80;
+                        sweep: true;
+                        large-arc: sweep > 180deg;
+                    }
+                }
+                Rectangle {
+                    width: 132px;
+                    height: 132px;
+                    border-radius: 66px;
+                    background: root.on ? Theme.p.accent : Theme.p.pill;
+                    animate background { duration: 250ms; }
+                    Icon {
+                        width: 48px;
+                        height: 48px;
+                        stroke-width: 4px;
+                        color: root.on ? Theme.p.on-accent : Theme.p.accent;
+                        commands: "M12 3 L12 12 M6.5 6.5 A8 8 0 1 0 17.5 6.5";
+                    }
+                }
+            }
+        }
+        Text {
+            text: App.link == Link.bypassing ? "Bypassing" : App.link == Link.connected ? "Connected" : root.busy ? "Connecting" : "Disconnected";
+            color: Theme.p.text;
+            font-size: root.visible-width < 560px ? 36px : 46px;
+            horizontal-alignment: center;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        Text {
+            text: App.strategy == "" ? "No strategy yet" : App.strategy;
+            color: Theme.p.text;
+            font-size: 18px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: "Strategy: " + self.text;
+        }
+        Muted {
+            horizontal-alignment: center;
+            text: App.dns-name + (App.dns-latency == "" ? "" : "  ·  " + App.dns-latency);
+        }
+        Rectangle { height: 20px; }
+        HorizontalLayout {
+            alignment: center;
+            if App.profiles.length == 0: Button { outlined: true; label: "Run Setup"; icon: "M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 M15.5 15.5 L20 20"; clicked => { App.open-setup(); } }
+            if App.profiles.length > 0: Button {
+                outlined: true;
+                max-width: 280px;
+                label: App.profile == "" ? "Choose profile" : "Profile: " + App.profile;
+                icon: "M8 10 L12 6 L16 10 M8 14 L12 18 L16 14";
+                clicked => { menu.show(); }
+                menu := PopupWindow {
+                    width: 260px;
+                    x: (parent.width - self.width) / 2;
+                    y: -self.height - 8px;
+                    height: min(App.profiles.length, 5) * 44px + 16px;
+                    Rectangle {
+                        background: Theme.p.card;
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.p.border;
+                        Flickable {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            content-width: self.width;
+                            content-height: App.profiles.length * 44px;
+                            for p[i] in App.profiles: Press {
+                                y: i * 44px;
+                                width: parent.width;
+                                height: 44px;
+                                border-radius: 22px;
+                                background: p.active ? Theme.p.pill : transparent;
+                                label: p.name;
+                                checkable: true;
+                                checked: p.active;
+                                clicked => { App.select-profile(i); }
+                                Label { x: 16px; width: parent.width - 32px; text: p.name; overflow: elide; color: p.active ? Theme.p.accent : Theme.p.text; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Muted {
+            horizontal-alignment: center;
+            text: App.link == Link.connected ? "Running, but no test site has opened yet"
+                : App.link == Link.bypassing ? "You can close this window. The background service keeps running." : "";
+        }
+    }
+}
+
+component Step inherits HorizontalLayout {
+    in property <int> index;
+    in property <string> text;
+    in property <int> current;
+    property <bool> done: root.current > root.index;
+    property <bool> now: root.current == root.index;
+    spacing: 12px;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: root.done ? Theme.p.accent : root.now ? Theme.p.pill : transparent;
+        border-width: root.done ? 0px : 1px;
+        border-color: root.now ? Theme.p.accent : Theme.p.border;
+        if root.done: Icon { width: 16px; height: 16px; color: Theme.p.on-accent; commands: "M5 12 L10 17 L19 7"; }
+        if !root.done: Text { text: root.index; color: root.now ? Theme.p.accent : Theme.p.muted; font-size: 13px; }
+    }
+    Label { text: root.text; vertical-alignment: center; color: root.done || root.now ? Theme.p.text : Theme.p.muted; }
+}
+
+component Setup inherits Page {
+    title: App.installed ? "Setup" : "Welcome to quietbox";
+    subtitle: "This finds out what is blocked on your connection and how to open it. It asks for the administrator password once, to test and then to install the background service.";
+    property <bool> running: App.phase != Phase.idle && App.phase != Phase.done;
+    property <int> step: App.phase == Phase.idle ? 0 : App.phase == Phase.dns ? 1 : App.phase == Phase.sites ? 2 : App.phase == Phase.strategies ? 3 : App.phase == Phase.service ? 4 : 5;
+    Card {
+        Step { index: 1; current: root.step; text: "Compare DNS servers"; }
+        Step { index: 2; current: root.step; text: "Check sites"; }
+        Step { index: 3; current: root.step; text: "Find a strategy"; }
+        Step { index: 4; current: root.step; text: "Install the background service"; }
+        if App.phase == Phase.strategies: VerticalLayout {
+            spacing: 8px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.p.canvas;
+                accessible-role: progress-indicator;
+                accessible-value: round(App.progress * 100) + "%";
+                Rectangle { x: 0; width: parent.width * App.progress; border-radius: 3px; background: Theme.p.accent; animate width { duration: 200ms; } }
+            }
+            Muted { text: App.trying; overflow: elide; wrap: no-wrap; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 12px;
+            if App.phase == Phase.done: Button { primary: true; label: "Open quietbox"; clicked => { App.page = 0; App.setup = false; } }
+            if !root.running: Button { primary: App.phase == Phase.idle; label: App.phase == Phase.done ? "Run again" : "Start"; clicked => { App.scan(); } }
+            // the installation itself must not be interrupted
+            if root.running && App.phase != Phase.service: Button { label: "Cancel"; clicked => { App.cancel-scan(); } }
+            if App.phase == Phase.idle && App.installed: Button { label: "Back"; clicked => { App.setup = false; } }
+        }
+    }
+    if App.phase == Phase.done: Card {
+        border-color: Theme.p.accent;
+        Label { text: "quietbox is on"; font-weight: 500; }
+        Muted { text: App.result; }
+    }
+    Card {
+        Label { text: "Sites"; font-weight: 500; }
+        for s in App.sites: HorizontalLayout {
+            spacing: 8px;
+            height: 36px;
+            Label { text: s.domain; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+            VerticalLayout {
+                alignment: center;
+                if s.status != "": Pill { text: s.status; tint: s.state == 1 ? Theme.p.accent : s.state == 2 ? Theme.error : s.state == 3 ? Theme.warn : Theme.p.muted; }
+            }
+            if !root.running: Press {
+                width: 36px;
+                border-radius: 18px;
+                label: "Remove " + s.domain;
+                clicked => { App.remove-site(s.domain); }
+                Icon { width: 14px; height: 14px; color: Theme.p.muted; commands: "M5 5 L19 19 M19 5 L5 19"; }
+            }
+        }
+        if !root.running: HorizontalLayout {
+            spacing: 8px;
+            site := Field { label: "Site to add"; placeholder: "example.com"; accepted => { App.add-site(self.text); self.text = ""; } }
+            Button { label: "Add"; clicked => { App.add-site(site.text); site.text = ""; } }
+        }
+    }
+}
+
+component Dns inherits Page {
+    title: "DNS";
+    subtitle: "Used by the whole computer while quietbox is on. Encrypted DNS (DoH, DoT) cannot be changed on the way, plain DNS often is.";
+    HorizontalLayout {
+        alignment: start;
+        Button { primary: true; enabled: !App.benchmarking; label: App.benchmarking ? "Measuring…" : "Run benchmark"; clicked => { App.benchmark(); } }
+    }
+    Card {
+        for s in App.servers: Press {
+            height: 64px;
+            border-radius: 14px;
+            background: s.selected ? Theme.p.pill : transparent;
+            label: s.name + " " + s.protocol;
+            checkable: true;
+            checked: s.selected;
+            clicked => { App.use-dns(s.spec); }
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: s.name; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: s.best || s.poisoned ? 0 : 1; }
+                        if s.best: Pill { text: root.visible-width < 560px ? "Best" : "Recommended"; }
+                        if s.poisoned: Pill { text: "Poisoned"; tint: Theme.error; }
+                        if s.best || s.poisoned: Rectangle { horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.p.canvas;
+                        Rectangle { x: 0; width: parent.width * s.bar; border-radius: 2px; background: s.poisoned ? Theme.error : Theme.p.accent; animate width { duration: 300ms; } }
+                    }
+                }
+                Label { width: 64px; text: s.failed ? "no reply" : s.latency; color: s.failed ? Theme.error : Theme.p.muted; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+                VerticalLayout { alignment: center; width: 52px; Pill { text: s.protocol; tint: s.protocol == "Plain" ? Theme.warn : Theme.p.accent; } }
+            }
+        }
+    }
+    Card {
+        Label { text: "Custom server"; font-weight: 500; }
+        HorizontalLayout {
+            spacing: 8px;
+            spec := Field { label: "Custom DNS server"; placeholder: "https://…/dns-query, tls://… or an IP address"; accepted => { App.add-dns(self.text); self.text = ""; } }
+            Button { label: "Add"; clicked => { App.add-dns(spec.text); spec.text = ""; } }
+        }
+        VerticalLayout {
+            for s in App.servers: VerticalLayout {
+                if s.custom: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 8px;
+                    Muted { text: s.spec; vertical-alignment: center; overflow: elide; wrap: no-wrap; min-width: 0px; horizontal-stretch: 1; }
+                    Button { label: "Remove"; clicked => { App.remove-dns(s.spec); } }
+                }
+            }
+        }
+    }
+}
+
+component Editor inherits Card {
+    in property <int> index: -1;
+    in property <ProfileRow> profile;
+    property <int> count: App.profiles.length;
+    property <int> last;
+    init => { root.last = root.count; }
+    changed count => {
+        // the new profile was added
+        if root.index < 0 && root.count > root.last { n.text = ""; s.text = ""; d.text = ""; }
+        root.last = root.count;
+    }
+    n := Field { label: "Profile name"; placeholder: "Name"; text: root.profile.name; }
+    s := Field { label: "Strategy"; placeholder: "--dpi-desync=multisplit --dpi-desync-split-pos=midsld"; text: root.profile.strategy; multiline: true; }
+    d := Field { label: "Domains"; placeholder: "Domains, separated by spaces. Empty means all sites."; text: root.profile.domains; multiline: true; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Button { primary: true; label: root.index < 0 ? "Add profile" : "Save"; clicked => { App.save-profile(root.index, n.text, s.text, d.text); } }
+        if root.index >= 0: Button { label: root.profile.active ? "Active" : "Use"; enabled: !root.profile.active; clicked => { App.select-profile(root.index); } }
+        if root.index >= 0: Button { label: "Delete"; clicked => { App.delete-profile(root.index); } }
+    }
+}
+
+component Profiles inherits Page {
+    title: "Strategies";
+    subtitle: "A profile applies one strategy to a list of domains and their subdomains.";
+    for p[i] in App.profiles: Editor { index: i; profile: p; border-color: p.active ? Theme.p.accent : Theme.p.border; }
+    Label { text: "New profile"; font-weight: 500; }
+    Editor { }
+}
+
+component Settings inherits Page {
+    title: "Settings";
+    subtitle: "Changes are saved right away.";
+    Card {
+        Label { text: "Accent colour"; font-weight: 500; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            for c in App.accents: Press {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: c;
+                border-width: c == Theme.p.accent ? 3px : 0px;
+                border-color: Theme.p.text;
+                label: "Accent colour";
+                checkable: true;
+                checked: c == Theme.p.accent;
+                clicked => { App.set-accent(c); }
+            }
+        }
+    }
+    Card {
+        Label { text: "Background service"; font-weight: 500; }
+        Muted { text: "Starts with the computer and works for every app. Removing it also restores the normal DNS."; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Button { label: "Run setup again"; clicked => { App.open-setup(); } }
+            Button { label: "Remove"; clicked => { App.uninstall(); } }
+        }
+    }
+}
+
+component NavPill inherits Rectangle {
+    in property <bool> active;
+    in property <string> icon;
+    width: 56px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.active ? Theme.p.pill : transparent;
+    animate background { duration: 150ms; }
+    Icon { color: root.active ? Theme.p.accent : Theme.p.muted; commands: root.icon; }
+}
+
+component NavItem inherits Press {
+    in property <int> index;
+    in property <string> icon;
+    // icon above the label, for the bottom bar
+    in property <bool> stacked;
+    property <bool> active: App.page == root.index;
+    checkable: true;
+    checked: root.active;
+    height: root.stacked ? 60px : 44px;
+    border-radius: root.stacked ? 16px : 22px;
+    clicked => { App.page = root.index; }
+    if root.stacked: VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout { alignment: center; NavPill { active: root.active; icon: root.icon; } }
+        Text { text: root.label; font-size: 11px; color: root.active ? Theme.p.text : Theme.p.muted; horizontal-alignment: center; }
+    }
+    if !root.stacked: HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout { alignment: center; NavPill { active: root.active; icon: root.icon; } }
+        Text { text: root.label; font-size: 14px; font-weight: 600; color: Theme.p.text; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "quietbox";
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 340px;
+    min-height: 480px;
+    background: Theme.p.canvas;
+    default-font-size: 14px;
+    property <bool> narrow: self.width < 720px;
+    property <length> rail: 256px;
+    property <length> bar: 72px;
+    property <[{label: string, icon: string}]> pages: [
+        { label: "Home", icon: "M4 11 L12 4 L20 11 M6 10 L6 20 L18 20 L18 10" },
+        { label: "DNS", icon: "M4 5 L20 5 L20 10 L4 10 Z M4 14 L20 14 L20 19 L4 19 Z M7.5 7.5 L8 7.5 M7.5 16.5 L8 16.5" },
+        { label: "Strategies", icon: "M4 6 L20 6 M4 12 L20 12 M4 18 L13 18" },
+        { label: "Settings", icon: "M4 8 L11 8 M17 8 L20 8 M14 5 L14 11 M4 16 L7 16 M13 16 L20 16 M10 13 L10 19" },
+    ];
+
+    Rectangle {
+        x: root.narrow || App.setup ? 0px : root.rail;
+        y: 0;
+        width: parent.width - self.x;
+        height: parent.height - (root.narrow && !App.setup ? root.bar : 0px);
+        if App.setup: Setup { width: min(parent.width, 640px); }
+        // a readable column on wide windows
+        if !App.setup && App.page == 0: Dashboard { }
+        if !App.setup && App.page == 1: Dns { width: min(parent.width, 860px); }
+        if !App.setup && App.page == 2: Profiles { width: min(parent.width, 860px); }
+        if !App.setup && App.page == 3: Settings { width: min(parent.width, 860px); }
+
+        if App.notice != "": Rectangle {
+            width: min(parent.width - 32px, 620px);
+            height: note.preferred-height + 28px;
+            y: parent.height - self.height - 16px;
+            border-radius: 14px;
+            background: Theme.p.pill;
+            border-width: 1px;
+            border-color: Theme.p.border;
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 12px;
+                note := Text { text: App.notice; color: Theme.p.text; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
+                Press {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 12px;
+                    label: "Dismiss";
+                    clicked => { App.dismiss(); }
+                    Icon { width: 12px; height: 12px; commands: "M5 5 L19 19 M19 5 L5 19"; }
+                }
+            }
+        }
+    }
+
+    if !root.narrow && !App.setup: Rectangle {
+        x: 0;
+        width: root.rail;
+        height: 100%;
+        background: Theme.p.rail;
+        VerticalLayout {
+            padding: 12px;
+            padding-top: 32px;
+            alignment: start;
+            Text { text: "quietbox"; color: Theme.p.text; font-size: 32px; font-weight: 700; horizontal-alignment: center; }
+            Rectangle { height: 28px; }
+            for p[i] in root.pages: NavItem { index: i; label: p.label; icon: p.icon; }
+        }
+    }
+    if root.narrow && !App.setup: Rectangle {
+        y: parent.height - self.height;
+        height: root.bar;
+        width: 100%;
+        background: Theme.p.rail;
+        HorizontalLayout {
+            padding: 6px;
+            for p[i] in root.pages: NavItem { index: i; label: p.label; icon: p.icon; stacked: true; horizontal-stretch: 1; }
+        }
+    }
+}

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+core-engine = { git = "https://github.com/quietbox-dpi/quietbox-core" }
+dns-resolver = { git = "https://github.com/quietbox-dpi/quietbox-core" }
+blockcheck = { git = "https://github.com/quietbox-dpi/quietbox-core" }
+platform-linux = { path = "crates/platform-linux" }
+tokio = { version = "1.55", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
+socket2 = { version = "0.6", features = ["all"] }
+
+[profile.release]
+strip = true
+lto = "thin"

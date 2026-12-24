@@ -1,0 +1,19 @@
+[package]
+name = "ui-slint"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "quietbox"
+path = "src/main.rs"
+
+[dependencies]
+blockcheck.workspace = true
+core-engine.workspace = true
+dns-resolver.workspace = true
+slint = "1.19"
+platform-linux.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"

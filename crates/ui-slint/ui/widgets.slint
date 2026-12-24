@@ -1,0 +1,150 @@
+import { Theme } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.p.text;
+    font-size: 14px;
+}
+
+export component Muted inherits Text {
+    color: Theme.p.muted;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
+export component Title inherits Text {
+    color: Theme.p.text;
+    font-size: 26px;
+    font-weight: 500;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+// Clickable area with keyboard focus, shared by every control below.
+export component Press inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <bool> checkable;
+    in property <bool> checked;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: fs;
+    @children
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == " " || e.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        Rectangle {
+            border-radius: root.border-radius;
+            background: Theme.p.text.with-alpha(ta.pressed ? 0.12 : ta.has-hover ? 0.06 : 0);
+            border-width: fs.has-focus ? 2px : 0px;
+            border-color: Theme.p.text;
+        }
+    }
+}
+
+export component Icon inherits Path {
+    in property <color> color: Theme.p.text;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.color;
+    stroke-width: 2px;
+    stroke-line-cap: round;
+}
+
+export component Button inherits Press {
+    in property <bool> primary;
+    in property <bool> outlined;
+    in property <string> icon;
+    property <color> ink: root.primary ? Theme.p.on-accent : root.outlined ? Theme.p.accent : Theme.p.text;
+    height: 40px;
+    min-width: 72px;
+    horizontal-stretch: 0;
+    border-radius: 20px;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.primary ? Theme.p.accent : root.outlined ? transparent : Theme.p.pill;
+    border-width: root.outlined ? 1px : 0px;
+    border-color: Theme.p.muted;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 10px;
+        if root.icon != "": VerticalLayout { alignment: center; Icon { width: 16px; height: 16px; color: root.ink; commands: root.icon; } }
+        Text {
+            text: root.label;
+            font-size: 14px;
+            font-weight: 500;
+            color: root.ink;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.p.accent;
+    height: 24px;
+    horizontal-stretch: 0;
+    border-radius: 12px;
+    background: root.tint.with-alpha(0.16);
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text { text: root.text; color: root.tint; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+    }
+}
+
+export component Card inherits Rectangle {
+    background: Theme.p.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.p.border;
+    vertical-stretch: 0;
+    VerticalLayout { padding: 18px; spacing: 12px; @children }
+}
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> multiline;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    height: root.multiline ? max(76px, input.preferred-height + 24px) : 44px;
+    border-radius: 12px;
+    background: Theme.p.canvas;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.p.accent : Theme.p.border;
+    clip: true;
+    forward-focus: input;
+    Muted { x: 14px; y: 12px; width: parent.width - 28px; text: root.placeholder; visible: input.text == ""; overflow: elide; wrap: no-wrap; }
+    input := TextInput {
+        x: 14px;
+        y: 12px;
+        width: parent.width - 28px;
+        height: parent.height - 24px;
+        single-line: !root.multiline;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        color: Theme.p.text;
+        font-size: 14px;
+        selection-background-color: Theme.p.pill;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        accepted => { root.accepted(); }
+    }
+}
