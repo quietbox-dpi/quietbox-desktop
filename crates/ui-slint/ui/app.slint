@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Palette, Theme } from "theme.slint";
-import { Button, Card, Field, Icon, Label, Muted, Pill, Press, Title } from "widgets.slint";
+import { Bar, Button, Card, Check, Chevron, CloseButton, Divider, EntryRow, Field, Heading, Icon, InputChip, Label, Muted, Pill, Press, Ring, Switch, Title } from "widgets.slint";
 
 export { Theme, Palette }
 
@@ -8,9 +8,12 @@ export enum Link { disconnected, connecting, connected, bypassing }
 export enum Phase { idle, dns, sites, strategies, service, done }
 
 export struct ProfileRow { name: string, strategy: string, domains: string, active: bool }
-export struct DnsRow { name: string, spec: string, protocol: string, latency: string, bar: float, poisoned: bool, failed: bool, selected: bool, best: bool, custom: bool }
-// state: 0 waiting, 1 reachable, 2 blocked by DPI, 3 other failure
-export struct SiteRow { domain: string, status: string, state: int }
+export struct DnsOption { spec: string, protocol: string, latency: string, poisoned: bool, failed: bool, selected: bool }
+// One provider. The latency is that of `spec`, the option in use or else the fastest.
+export struct DnsRow { name: string, spec: string, detail: string, latency: string, bar: float, poisoned: bool, failed: bool, selected: bool, best: bool, custom: bool }
+// state: 0 not known yet, 1 reachable, 2 blocked by DPI, 3 other failure
+export struct SiteRow { category: int, domain: string, enabled: bool, status: string, state: int }
+export struct CategoryRow { name: string, enabled: bool, active: int, total: int, custom: bool }
 
 export global App {
     in-out property <int> page;
@@ -21,17 +24,27 @@ export global App {
     in property <string> notice;
     in property <string> profile;
     in property <string> strategy;
+    in property <string> mode;
+    // 0 means all sites
+    in property <int> domain-count;
     in property <string> dns-name;
     in property <string> dns-latency;
     in property <[ProfileRow]> profiles;
     in property <[DnsRow]> servers;
+    // per server
+    in property <[[DnsOption]]> dns-options;
     in property <bool> benchmarking;
     in property <Phase> phase;
+    in property <[CategoryRow]> categories;
+    // of all categories
     in property <[SiteRow]> sites;
     in property <float> progress;
     in property <string> trying;
     in property <string> result;
+    // flags of the strategy the setup found, empty if none
+    in property <string> result-strategy;
     in property <[color]> accents;
+    in property <string> accent-hex;
 
     callback toggle();
     callback open-setup();
@@ -39,7 +52,9 @@ export global App {
     callback dismiss();
     callback select-profile(int);
     // index -1 adds a profile
-    callback save-profile(int, string, string, string);
+    callback save-profile(int, string, string, [string]);
+    // a new list, with the domains found in the text added
+    pure callback with-domains([string], string) -> [string];
     callback delete-profile(int);
     callback benchmark();
     callback use-dns(string);
@@ -49,18 +64,26 @@ export global App {
     callback cancel-scan();
     callback add-site(string);
     callback remove-site(string);
+    callback toggle-category(int);
+    callback toggle-site(string);
     callback set-accent(color);
+    callback set-accent-hex(string);
 }
 
 component Page inherits ScrollView {
     in property <string> title;
     in property <string> subtitle;
+    // a readable column on wide windows, with the scrollbar at the window's edge
+    in property <length> column: 860px;
+    out property <bool> compact: self.visible-width < 600px;
     content-width: self.visible-width;
     content-height: max(self.visible-height, body.preferred-height);
     body := VerticalLayout {
-        width: root.visible-width;
-        padding: root.visible-width < 560px ? 16px : 28px;
-        spacing: 16px;
+        x: (root.visible-width - self.width) / 2;
+        y: 0;
+        width: min(root.visible-width, root.column);
+        padding: root.compact ? 16px : 24px;
+        spacing: 24px;
         alignment: start;
         VerticalLayout {
             spacing: 4px;
@@ -71,16 +94,93 @@ component Page inherits ScrollView {
     }
 }
 
+component InfoRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    min-height: 32px;
+    spacing: 16px;
+    Muted { text: root.name; wrap: no-wrap; vertical-alignment: center; }
+    Label { text: root.value; horizontal-stretch: 1; min-width: 0px; overflow: elide; horizontal-alignment: right; vertical-alignment: center; accessible-role: text; accessible-label: root.name + ": " + root.value; }
+    @children
+}
+
+component TechnicalDetails inherits VerticalLayout {
+    in property <string> flags;
+    in property <color> ink: Theme.p.on-surface;
+    in property <color> soft: Theme.p.on-surface-variant;
+    property <bool> expanded;
+    spacing: 12px;
+    Press {
+        height: 40px;
+        border-radius: 8px;
+        ink: root.ink;
+        label: "Teknik detaylar";
+        accessible-expandable: true;
+        accessible-expanded: root.expanded;
+        clicked => { root.expanded = !root.expanded; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Label { text: "Teknik detaylar"; color: root.ink; font-weight: 500; vertical-alignment: center; horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; Chevron { up: root.expanded; color: root.ink; } }
+        }
+    }
+    if root.expanded: HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Muted { text: root.flags; color: root.soft; accessible-role: text; accessible-label: "Strateji bayrakları: " + self.text; }
+    }
+}
+
+component ProfileMenu inherits Button {
+    label: "Değiştir";
+    clicked => { menu.show(); }
+    menu := PopupWindow {
+        width: 256px;
+        height: min(App.profiles.length, 5) * 48px + 16px;
+        x: parent.width - self.width;
+        y: -self.height - 4px;
+        Rectangle {
+            background: Theme.p.surface-container-high;
+            border-radius: 16px;
+            Flickable {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                height: parent.height - 16px;
+                content-width: self.width;
+                content-height: App.profiles.length * 48px;
+                for p[i] in App.profiles: Press {
+                    y: i * 48px;
+                    width: parent.width;
+                    height: 48px;
+                    border-radius: 8px;
+                    background: p.active ? Theme.p.primary-container : transparent;
+                    ink: p.active ? Theme.p.on-primary-container : Theme.p.on-surface;
+                    label: p.name;
+                    checkable: true;
+                    checked: p.active;
+                    clicked => { App.select-profile(i); }
+                    if p.active: Check { x: 12px; color: Theme.p.on-primary-container; }
+                    Label { x: 40px; width: parent.width - 52px; text: p.name; overflow: elide; color: p.active ? Theme.p.on-primary-container : Theme.p.on-surface; }
+                }
+            }
+        }
+    }
+}
+
 component Dashboard inherits ScrollView {
     property <bool> on: App.link == Link.connected || App.link == Link.bypassing;
     property <bool> busy: App.link == Link.connecting;
     content-width: self.visible-width;
     content-height: max(self.visible-height, body.preferred-height);
     body := VerticalLayout {
-        width: root.visible-width;
+        x: (root.visible-width - self.width) / 2;
+        y: 0;
+        width: min(root.visible-width, 560px);
         height: root.content-height;
-        padding: 24px;
-        spacing: 12px;
+        padding: root.visible-width < 600px ? 16px : 24px;
+        spacing: 24px;
         alignment: center;
         HorizontalLayout {
             alignment: center;
@@ -88,113 +188,74 @@ component Dashboard inherits ScrollView {
                 width: 168px;
                 height: 168px;
                 border-radius: 84px;
-                label: root.on || root.busy ? "Disconnect" : "Connect";
+                border-width: 6px;
+                border-color: Theme.p.surface-container-highest;
+                ink: Theme.p.primary;
+                label: root.on || root.busy ? "Kapat" : "Aç";
                 clicked => { App.toggle(); }
                 // the ring closes when a blocked site has opened
-                Path {
-                    property <angle> start: root.busy ? 360deg * mod(animation-tick() / 1.4s, 1) : -90deg;
-                    property <angle> sweep: root.busy ? 90deg : App.link == Link.bypassing ? 359.9deg : root.on ? 270deg : 0deg;
-                    viewbox-width: 168;
-                    viewbox-height: 168;
-                    stroke: Theme.p.accent;
-                    stroke-width: 6px;
-                    stroke-line-cap: round;
-                    visible: root.on || root.busy;
-                    MoveTo { x: 84 + 80 * cos(start); y: 84 + 80 * sin(start); }
-                    ArcTo {
-                        x: 84 + 80 * cos(start + sweep);
-                        y: 84 + 80 * sin(start + sweep);
-                        radius-x: 80;
-                        radius-y: 80;
-                        sweep: true;
-                        large-arc: sweep > 180deg;
-                    }
-                }
+                Ring { width: 168px; height: 168px; stroke-width: 6px; busy: root.busy; arc: App.link == Link.bypassing ? 359.9deg : root.on ? 270deg : 0deg; }
                 Rectangle {
                     width: 132px;
                     height: 132px;
                     border-radius: 66px;
-                    background: root.on ? Theme.p.accent : Theme.p.pill;
+                    background: root.on ? Theme.p.primary : Theme.p.primary-container;
                     animate background { duration: 250ms; }
                     Icon {
                         width: 48px;
                         height: 48px;
                         stroke-width: 4px;
-                        color: root.on ? Theme.p.on-accent : Theme.p.accent;
+                        color: root.on ? Theme.p.on-primary : Theme.p.on-primary-container;
                         commands: "M12 3 L12 12 M6.5 6.5 A8 8 0 1 0 17.5 6.5";
                     }
                 }
             }
         }
-        Text {
-            text: App.link == Link.bypassing ? "Bypassing" : App.link == Link.connected ? "Connected" : root.busy ? "Connecting" : "Disconnected";
-            color: Theme.p.text;
-            font-size: root.visible-width < 560px ? 36px : 46px;
-            horizontal-alignment: center;
-            accessible-role: text;
-            accessible-label: self.text;
-        }
-        Text {
-            text: App.strategy == "" ? "No strategy yet" : App.strategy;
-            color: Theme.p.text;
-            font-size: 18px;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-            accessible-role: text;
-            accessible-label: "Strategy: " + self.text;
-        }
-        Muted {
-            horizontal-alignment: center;
-            text: App.dns-name + (App.dns-latency == "" ? "" : "  ·  " + App.dns-latency);
-        }
-        Rectangle { height: 20px; }
-        HorizontalLayout {
-            alignment: center;
-            if App.profiles.length == 0: Button { outlined: true; label: "Run Setup"; icon: "M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 M15.5 15.5 L20 20"; clicked => { App.open-setup(); } }
-            if App.profiles.length > 0: Button {
-                outlined: true;
-                max-width: 280px;
-                label: App.profile == "" ? "Choose profile" : "Profile: " + App.profile;
-                icon: "M8 10 L12 6 L16 10 M8 14 L12 18 L16 14";
-                clicked => { menu.show(); }
-                menu := PopupWindow {
-                    width: 260px;
-                    x: (parent.width - self.width) / 2;
-                    y: -self.height - 8px;
-                    height: min(App.profiles.length, 5) * 44px + 16px;
-                    Rectangle {
-                        background: Theme.p.card;
-                        border-radius: 16px;
-                        border-width: 1px;
-                        border-color: Theme.p.border;
-                        Flickable {
-                            x: 8px;
-                            y: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height - 16px;
-                            content-width: self.width;
-                            content-height: App.profiles.length * 44px;
-                            for p[i] in App.profiles: Press {
-                                y: i * 44px;
-                                width: parent.width;
-                                height: 44px;
-                                border-radius: 22px;
-                                background: p.active ? Theme.p.pill : transparent;
-                                label: p.name;
-                                checkable: true;
-                                checked: p.active;
-                                clicked => { App.select-profile(i); }
-                                Label { x: 16px; width: parent.width - 32px; text: p.name; overflow: elide; color: p.active ? Theme.p.accent : Theme.p.text; }
-                            }
-                        }
-                    }
-                }
+        VerticalLayout {
+            spacing: 4px;
+            Title {
+                text: App.link == Link.bypassing ? "Aktif" : App.link == Link.connected ? "Bağlı" : root.busy ? "Bağlanıyor" : "Kapalı";
+                horizontal-alignment: center;
+            }
+            Muted {
+                horizontal-alignment: center;
+                text: App.link == Link.bypassing ? "Engelli sitelere erişim açık"
+                    : App.link == Link.connected ? "Çalışıyor, ancak test sitesi henüz açılmadı"
+                    : root.busy ? "Arka plan servisi bekleniyor" : "Açmak için düğmeye basın";
             }
         }
-        Muted {
-            horizontal-alignment: center;
-            text: App.link == Link.connected ? "Running, but no test site has opened yet"
-                : App.link == Link.bypassing ? "You can close this window. The background service keeps running." : "";
+        Card {
+            InfoRow {
+                name: "Etkin profil";
+                value: App.profile == "" ? "Yok" : App.profile;
+                VerticalLayout {
+                    alignment: center;
+                    if App.profiles.length == 0: Button { label: "Kurulumu başlat"; clicked => { App.open-setup(); } }
+                    if App.profiles.length > 0: ProfileMenu { }
+                }
+            }
+            if App.strategy != "": InfoRow { name: "Mod"; value: App.mode; }
+            InfoRow { name: "DNS sunucusu"; value: App.dns-name + (App.dns-latency == "" ? "" : " · " + App.dns-latency); }
+            if App.strategy != "": InfoRow { name: "Kapsanan alan adları"; value: App.domain-count == 0 ? "Tüm siteler" : App.domain-count; }
+            if App.strategy != "": Divider { }
+            if App.strategy != "": TechnicalDetails { flags: App.strategy; }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.on ? Theme.p.primary : Theme.p.outline; }
+            }
+            Text {
+                text: !App.installed ? "Arka plan servisi kurulu değil"
+                    : root.on ? "Arka plan servisi çalışıyor. Bu pencereyi kapatabilirsiniz."
+                    : "Arka plan servisi kurulu";
+                color: Theme.p.on-surface-variant;
+                font-size: 12px;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
         }
     }
 }
@@ -205,220 +266,403 @@ component Step inherits HorizontalLayout {
     in property <int> current;
     property <bool> done: root.current > root.index;
     property <bool> now: root.current == root.index;
-    spacing: 12px;
+    spacing: 16px;
+    accessible-role: list-item;
+    accessible-label: root.text + (root.done ? ", tamamlandı" : root.now ? ", sürüyor" : ", bekliyor");
     Rectangle {
-        width: 28px;
-        height: 28px;
-        border-radius: 14px;
-        background: root.done ? Theme.p.accent : root.now ? Theme.p.pill : transparent;
-        border-width: root.done ? 0px : 1px;
-        border-color: root.now ? Theme.p.accent : Theme.p.border;
-        if root.done: Icon { width: 16px; height: 16px; color: Theme.p.on-accent; commands: "M5 12 L10 17 L19 7"; }
-        if !root.done: Text { text: root.index; color: root.now ? Theme.p.accent : Theme.p.muted; font-size: 13px; }
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.done ? Theme.p.primary : transparent;
+        border-width: root.done ? 0px : 2px;
+        border-color: root.now ? Theme.p.surface-container-highest : Theme.p.outline;
+        if root.done: Check { color: Theme.p.on-primary; }
+        if root.now: Ring { width: 24px; height: 24px; stroke-width: 2px; busy: true; }
+        if root.now: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.p.primary; }
     }
-    Label { text: root.text; vertical-alignment: center; color: root.done || root.now ? Theme.p.text : Theme.p.muted; }
+    Label { text: root.text; vertical-alignment: center; font-weight: root.now ? 500 : 400; color: root.done || root.now ? Theme.p.on-surface : Theme.p.on-surface-variant; }
+}
+
+component SiteCategory inherits Rectangle {
+    in property <int> index;
+    in property <CategoryRow> category;
+    // the sites cannot be changed during the setup
+    in property <bool> locked;
+    property <bool> expanded;
+    border-radius: 16px;
+    background: Theme.p.surface-container;
+    VerticalLayout {
+        HorizontalLayout {
+            padding-right: 16px;
+            spacing: 8px;
+            Press {
+                height: 64px;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                border-radius: 16px;
+                label: root.category.name + ", açık: " + root.category.active + " / " + root.category.total;
+                accessible-expandable: true;
+                accessible-expanded: root.expanded;
+                clicked => { root.expanded = !root.expanded; }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    spacing: 12px;
+                    VerticalLayout { alignment: center; Chevron { up: root.expanded; color: Theme.p.on-surface-variant; } }
+                    Heading { text: root.category.name; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: 1; }
+                    Muted { text: root.category.active + " / " + root.category.total; wrap: no-wrap; vertical-alignment: center; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch { label: root.category.name; checked: root.category.enabled; enabled: !root.locked; clicked => { App.toggle-category(root.index); } }
+            }
+        }
+        if root.expanded: VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Divider { }
+            if root.category.total == 0: Muted { height: 48px; text: "Eklediğiniz siteler burada görünür."; vertical-alignment: center; }
+            for s in App.sites: VerticalLayout {
+                if s.category == root.index: HorizontalLayout {
+                    height: 48px;
+                    spacing: 12px;
+                    Label { text: s.domain; color: s.enabled ? Theme.p.on-surface : Theme.p.on-surface-variant; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                    if s.enabled && s.status != "": VerticalLayout {
+                        alignment: center;
+                        Pill { text: s.status; ink: s.state == 2 ? Theme.error : s.state == 3 ? Theme.warn : Theme.p.on-secondary-container; }
+                    }
+                    if root.category.custom && !root.locked: VerticalLayout {
+                        alignment: center;
+                        CloseButton { label: "Kaldır: " + s.domain; clicked => { App.remove-site(s.domain); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Switch { label: s.domain; checked: s.enabled; enabled: root.category.enabled && !root.locked; clicked => { App.toggle-site(s.domain); } }
+                    }
+                }
+            }
+        }
+    }
 }
 
 component Setup inherits Page {
-    title: App.installed ? "Setup" : "Welcome to quietbox";
-    subtitle: "This finds out what is blocked on your connection and how to open it. It asks for the administrator password once, to test and then to install the background service.";
+    title: App.installed ? "Kurulum" : "quietbox'a hoş geldiniz";
+    subtitle: "Bağlantınızda nelerin engellendiğini ve bunların nasıl açılacağını bulur. Test ve arka plan servisinin kurulumu için yönetici parolanızı bir kez sorar.";
+    column: 640px;
     property <bool> running: App.phase != Phase.idle && App.phase != Phase.done;
     property <int> step: App.phase == Phase.idle ? 0 : App.phase == Phase.dns ? 1 : App.phase == Phase.sites ? 2 : App.phase == Phase.strategies ? 3 : App.phase == Phase.service ? 4 : 5;
     Card {
-        Step { index: 1; current: root.step; text: "Compare DNS servers"; }
-        Step { index: 2; current: root.step; text: "Check sites"; }
-        Step { index: 3; current: root.step; text: "Find a strategy"; }
-        Step { index: 4; current: root.step; text: "Install the background service"; }
+        Step { index: 1; current: root.step; text: "DNS sunucularını karşılaştır"; }
+        Step { index: 2; current: root.step; text: "Siteleri kontrol et"; }
+        Step { index: 3; current: root.step; text: "Strateji bul"; }
         if App.phase == Phase.strategies: VerticalLayout {
+            padding-left: 40px;
             spacing: 8px;
-            Rectangle {
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.p.canvas;
-                accessible-role: progress-indicator;
-                accessible-value: round(App.progress * 100) + "%";
-                Rectangle { x: 0; width: parent.width * App.progress; border-radius: 3px; background: Theme.p.accent; animate width { duration: 200ms; } }
-            }
-            Muted { text: App.trying; overflow: elide; wrap: no-wrap; }
+            Bar { value: App.progress; accessible-role: progress-indicator; accessible-value: round(App.progress * 100) + "%"; }
+            Muted { text: App.trying; font-size: 12px; overflow: elide; wrap: no-wrap; }
         }
+        Step { index: 4; current: root.step; text: "Arka plan servisini kur"; }
         HorizontalLayout {
             alignment: start;
+            padding-top: 4px;
             spacing: 12px;
-            if App.phase == Phase.done: Button { primary: true; label: "Open quietbox"; clicked => { App.page = 0; App.setup = false; } }
-            if !root.running: Button { primary: App.phase == Phase.idle; label: App.phase == Phase.done ? "Run again" : "Start"; clicked => { App.scan(); } }
+            if App.phase == Phase.done: Button { primary: true; label: "quietbox'ı aç"; clicked => { App.page = 0; App.setup = false; } }
+            if !root.running: Button { primary: App.phase == Phase.idle; label: App.phase == Phase.done ? "Tekrar çalıştır" : "Başlat"; clicked => { App.scan(); } }
             // the installation itself must not be interrupted
-            if root.running && App.phase != Phase.service: Button { label: "Cancel"; clicked => { App.cancel-scan(); } }
-            if App.phase == Phase.idle && App.installed: Button { label: "Back"; clicked => { App.setup = false; } }
+            if root.running && App.phase != Phase.service: Button { outlined: true; label: "Vazgeç"; clicked => { App.cancel-scan(); } }
+            if App.phase == Phase.idle && App.installed: Button { outlined: true; label: "Geri"; clicked => { App.setup = false; } }
         }
     }
     if App.phase == Phase.done: Card {
-        border-color: Theme.p.accent;
-        Label { text: "quietbox is on"; font-weight: 500; }
-        Muted { text: App.result; }
+        background: Theme.p.primary-container;
+        Heading { text: "quietbox aktif"; color: Theme.p.on-primary-container; }
+        Muted { text: App.result; color: Theme.p.on-primary-container; }
+        if App.result-strategy != "": TechnicalDetails { flags: App.result-strategy; ink: Theme.p.on-primary-container; soft: Theme.p.on-primary-container; }
     }
-    Card {
-        Label { text: "Sites"; font-weight: 500; }
-        for s in App.sites: HorizontalLayout {
-            spacing: 8px;
-            height: 36px;
-            Label { text: s.domain; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+    VerticalLayout {
+        spacing: 12px;
+        Heading { text: "Test edilecek siteler"; }
+        if !root.running: EntryRow { label: "Eklenecek site"; placeholder: "ornek.com"; surface: Theme.p.surface; entered(t) => { App.add-site(t); } }
+        for c[i] in App.categories: SiteCategory { index: i; category: c; locked: root.running; }
+    }
+}
+
+component DnsProtocols inherits Rectangle {
+    in property <string> provider;
+    in property <[DnsOption]> options;
+    width: root.options.length * 88px;
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.p.surface-container-highest;
+    for o[i] in root.options: Press {
+        x: i * 88px;
+        width: 88px;
+        height: 40px;
+        border-radius: 20px;
+        background: o.selected ? Theme.p.primary-container : transparent;
+        ink: o.selected ? Theme.p.on-primary-container : o.poisoned || o.failed ? Theme.error : Theme.p.on-surface;
+        label: root.provider + " " + o.protocol;
+        checkable: true;
+        checked: o.selected;
+        clicked => { App.use-dns(o.spec); }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+            if o.selected: VerticalLayout { alignment: center; Check { color: Theme.p.on-primary-container; } }
+            Text { text: o.protocol; color: o.selected ? Theme.p.on-primary-container : o.poisoned || o.failed ? Theme.error : Theme.p.on-surface; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+        }
+    }
+    // sets the selected segment apart on the row in use, which has the same fill
+    Rectangle { border-radius: 20px; border-width: 1px; border-color: Theme.p.outline; }
+}
+
+component DnsProvider inherits Rectangle {
+    in property <DnsRow> server;
+    in property <[DnsOption]> options;
+    in property <bool> compact;
+    property <color> ink: root.server.selected ? Theme.p.on-primary-container : Theme.p.on-surface;
+    property <color> soft: root.server.selected ? Theme.p.on-primary-container : Theme.p.on-surface-variant;
+    border-radius: 16px;
+    background: root.server.selected ? Theme.p.primary-container : Theme.p.surface-container;
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 8px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 16px;
+            Press {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                border-radius: 8px;
+                ink: root.ink;
+                label: root.server.name;
+                checkable: true;
+                checked: root.server.selected;
+                clicked => { App.use-dns(root.server.spec); }
+                HorizontalLayout {
+                    padding: 4px;
+                    padding-left: 8px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 10px;
+                            border-width: 2px;
+                            border-color: root.soft;
+                            if root.server.selected: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: root.ink; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Heading { text: root.server.name; color: root.ink; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: root.server.best || root.server.poisoned ? 0 : 1; }
+                            if root.server.best: Pill { text: "En iyi"; }
+                            // no room for both next to the name; the line below says it too
+                            if root.server.poisoned && !(root.compact && root.server.best): Pill { text: "Müdahale"; ink: Theme.error; }
+                            if root.server.best || root.server.poisoned: Rectangle { horizontal-stretch: 1; }
+                        }
+                        if root.server.detail != "": Muted { text: root.server.detail; color: root.soft; font-size: 12px; }
+                    }
+                }
+            }
+            if !root.compact: VerticalLayout { alignment: center; DnsProtocols { provider: root.server.name; options: root.options; } }
             VerticalLayout {
                 alignment: center;
-                if s.status != "": Pill { text: s.status; tint: s.state == 1 ? Theme.p.accent : s.state == 2 ? Theme.error : s.state == 3 ? Theme.warn : Theme.p.muted; }
+                width: 72px;
+                spacing: 8px;
+                Label { text: root.server.failed ? "Yanıt yok" : root.server.latency == "" ? "–" : root.server.latency; color: root.server.failed ? Theme.error : root.ink; horizontal-alignment: right; }
+                Bar { value: root.server.bar; tint: root.server.poisoned ? Theme.error : Theme.p.primary; }
             }
-            if !root.running: Press {
-                width: 36px;
-                border-radius: 18px;
-                label: "Remove " + s.domain;
-                clicked => { App.remove-site(s.domain); }
-                Icon { width: 14px; height: 14px; color: Theme.p.muted; commands: "M5 5 L19 19 M19 5 L5 19"; }
-            }
+            if root.server.custom: VerticalLayout { alignment: center; CloseButton { ink: root.soft; label: "Kaldır: " + root.server.name; clicked => { App.remove-dns(root.server.spec); } } }
         }
-        if !root.running: HorizontalLayout {
-            spacing: 8px;
-            site := Field { label: "Site to add"; placeholder: "example.com"; accepted => { App.add-site(self.text); self.text = ""; } }
-            Button { label: "Add"; clicked => { App.add-site(site.text); site.text = ""; } }
-        }
+        if root.compact: HorizontalLayout { alignment: start; padding-left: 8px; DnsProtocols { provider: root.server.name; options: root.options; } }
     }
 }
 
 component Dns inherits Page {
     title: "DNS";
-    subtitle: "Used by the whole computer while quietbox is on. Encrypted DNS (DoH, DoT) cannot be changed on the way, plain DNS often is.";
+    subtitle: "quietbox açıkken tüm bilgisayar bu sunucuyu kullanır. Şifreli DNS'e (DoH, DoT) yolda müdahale edilemez, düz DNS'e ise sıkça edilir.";
     HorizontalLayout {
         alignment: start;
-        Button { primary: true; enabled: !App.benchmarking; label: App.benchmarking ? "Measuring…" : "Run benchmark"; clicked => { App.benchmark(); } }
+        Button { primary: true; enabled: !App.benchmarking; label: App.benchmarking ? "Ölçülüyor…" : "Hız testi yap"; clicked => { App.benchmark(); } }
+    }
+    VerticalLayout {
+        spacing: 12px;
+        for s[i] in App.servers: DnsProvider { server: s; options: App.dns-options[i]; compact: root.compact; }
     }
     Card {
-        for s in App.servers: Press {
-            height: 64px;
-            border-radius: 14px;
-            background: s.selected ? Theme.p.pill : transparent;
-            label: s.name + " " + s.protocol;
-            checkable: true;
-            checked: s.selected;
-            clicked => { App.use-dns(s.spec); }
-            HorizontalLayout {
-                padding: 10px;
-                padding-left: 14px;
-                spacing: 12px;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    horizontal-stretch: 1;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Label { text: s.name; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: s.best || s.poisoned ? 0 : 1; }
-                        if s.best: Pill { text: root.visible-width < 560px ? "Best" : "Recommended"; }
-                        if s.poisoned: Pill { text: "Poisoned"; tint: Theme.error; }
-                        if s.best || s.poisoned: Rectangle { horizontal-stretch: 1; }
-                    }
-                    Rectangle {
-                        height: 4px;
-                        border-radius: 2px;
-                        background: Theme.p.canvas;
-                        Rectangle { x: 0; width: parent.width * s.bar; border-radius: 2px; background: s.poisoned ? Theme.error : Theme.p.accent; animate width { duration: 300ms; } }
-                    }
-                }
-                Label { width: 64px; text: s.failed ? "no reply" : s.latency; color: s.failed ? Theme.error : Theme.p.muted; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
-                VerticalLayout { alignment: center; width: 52px; Pill { text: s.protocol; tint: s.protocol == "Plain" ? Theme.warn : Theme.p.accent; } }
-            }
-        }
-    }
-    Card {
-        Label { text: "Custom server"; font-weight: 500; }
-        HorizontalLayout {
-            spacing: 8px;
-            spec := Field { label: "Custom DNS server"; placeholder: "https://…/dns-query, tls://… or an IP address"; accepted => { App.add-dns(self.text); self.text = ""; } }
-            Button { label: "Add"; clicked => { App.add-dns(spec.text); spec.text = ""; } }
-        }
-        VerticalLayout {
-            for s in App.servers: VerticalLayout {
-                if s.custom: HorizontalLayout {
-                    spacing: 8px;
-                    padding-top: 8px;
-                    Muted { text: s.spec; vertical-alignment: center; overflow: elide; wrap: no-wrap; min-width: 0px; horizontal-stretch: 1; }
-                    Button { label: "Remove"; clicked => { App.remove-dns(s.spec); } }
-                }
-            }
-        }
+        Heading { text: "Özel sunucu"; }
+        EntryRow { label: "Adres"; placeholder: "https://…, tls://… veya IP"; entered(t) => { App.add-dns(t); } }
     }
 }
 
-component Editor inherits Card {
+component ProfileBadges inherits HorizontalLayout {
+    in property <bool> active;
+    in property <int> count;
+    // next to each other instead of at both ends
+    in property <bool> together;
+    spacing: 8px;
+    if root.active: Pill { text: "Etkin"; }
+    if !root.together: Rectangle { horizontal-stretch: 1; }
+    if root.count == 0: Pill { text: "Tüm siteler"; }
+    if root.count > 0: Muted { height: 24px; text: root.count + " alan adı"; wrap: no-wrap; vertical-alignment: center; }
+    if root.together: Rectangle { horizontal-stretch: 1; }
+}
+
+component ProfileCard inherits Rectangle {
+    // -1 for a new profile
     in property <int> index: -1;
     in property <ProfileRow> profile;
-    property <int> count: App.profiles.length;
-    property <int> last;
-    init => { root.last = root.count; }
-    changed count => {
-        // the new profile was added
-        if root.index < 0 && root.count > root.last { n.text = ""; s.text = ""; d.text = ""; }
-        root.last = root.count;
-    }
-    n := Field { label: "Profile name"; placeholder: "Name"; text: root.profile.name; }
-    s := Field { label: "Strategy"; placeholder: "--dpi-desync=multisplit --dpi-desync-split-pos=midsld"; text: root.profile.strategy; multiline: true; }
-    d := Field { label: "Domains"; placeholder: "Domains, separated by spaces. Empty means all sites."; text: root.profile.domains; multiline: true; }
-    HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        Button { primary: true; label: root.index < 0 ? "Add profile" : "Save"; clicked => { App.save-profile(root.index, n.text, s.text, d.text); } }
-        if root.index >= 0: Button { label: root.profile.active ? "Active" : "Use"; enabled: !root.profile.active; clicked => { App.select-profile(root.index); } }
-        if root.index >= 0: Button { label: "Delete"; clicked => { App.delete-profile(root.index); } }
+    in-out property <bool> expanded;
+    property <bool> narrow: self.width < 520px;
+    // Drafts, kept while the card is closed.
+    property <string> name: root.profile.name;
+    property <string> strategy: root.profile.strategy;
+    property <[string]> domains: App.with-domains([], root.profile.domains);
+    border-radius: 16px;
+    background: root.expanded ? Theme.p.surface-container-high : Theme.p.surface-container;
+    VerticalLayout {
+        header := Press {
+            height: root.narrow ? 88px : 64px;
+            border-radius: 16px;
+            label: root.index < 0 ? "Yeni profil" : root.profile.name;
+            accessible-expandable: true;
+            accessible-expanded: root.expanded;
+            clicked => { root.expanded = !root.expanded; }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: center;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Heading { text: header.label; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: root.narrow ? 1 : 0; }
+                    if !root.narrow: ProfileBadges { active: root.profile.active; count: root.domains.length; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: center; Chevron { up: root.expanded; color: Theme.p.on-surface-variant; } }
+                }
+                if root.narrow: ProfileBadges { together: true; active: root.profile.active; count: root.domains.length; }
+            }
+        }
+        if root.expanded: VerticalLayout {
+            padding: 16px;
+            spacing: 20px;
+            Field { label: "Profil adı"; text <=> root.name; surface: root.background; }
+            Field { label: "Strateji bayrakları"; placeholder: "--dpi-desync=multisplit"; text <=> root.strategy; multiline: true; surface: root.background; }
+            VerticalLayout {
+                spacing: 12px;
+                Label { text: "Alan adları"; font-weight: 500; }
+                if root.domains.length == 0: Muted { text: "Alan adı eklemezseniz profil tüm sitelerde geçerli olur."; }
+                if root.domains.length > 0: FlexboxLayout {
+                    spacing: 8px;
+                    for d[i] in root.domains: InputChip { text: d; removed => { root.domains.remove(i); } }
+                }
+                entry := EntryRow { label: "Eklenecek alan adı"; placeholder: "ornek.com"; surface: root.background; entered(t) => { root.domains = App.with-domains(root.domains, t); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                // includes a domain typed but not added yet
+                Button { label: "Kaydet"; clicked => { App.save-profile(root.index, root.name, root.strategy, App.with-domains(root.domains, entry.text)); } }
+                if root.index >= 0 && !root.profile.active: Button { label: "Kullan"; clicked => { App.select-profile(root.index); } }
+                if root.index >= 0: Button { danger: true; label: "Sil"; clicked => { App.delete-profile(root.index); } }
+                if root.index < 0: Button { outlined: true; label: "Vazgeç"; clicked => { root.expanded = false; } }
+            }
+        }
     }
 }
 
 component Profiles inherits Page {
-    title: "Strategies";
-    subtitle: "A profile applies one strategy to a list of domains and their subdomains.";
-    for p[i] in App.profiles: Editor { index: i; profile: p; border-color: p.active ? Theme.p.accent : Theme.p.border; }
-    Label { text: "New profile"; font-weight: 500; }
-    Editor { }
+    title: "Stratejiler";
+    subtitle: "Bir profil, stratejisini tüm sitelere veya yalnızca eklediğiniz alan adlarına ve alt alan adlarına uygular.";
+    property <bool> adding;
+    property <int> count: App.profiles.length;
+    changed count => { root.adding = false; }
+    if !root.adding: HorizontalLayout {
+        alignment: start;
+        Button { label: "Yeni profil"; icon: "M12 5 L12 19 M5 12 L19 12"; clicked => { root.adding = true; } }
+    }
+    if root.adding: ProfileCard { expanded <=> root.adding; }
+    VerticalLayout {
+        spacing: 12px;
+        for p[i] in App.profiles: ProfileCard { index: i; profile: p; }
+    }
+}
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> detail;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 4px;
+        Label { text: root.name; }
+        Muted { text: root.detail; font-size: 12px; }
+    }
+    VerticalLayout { alignment: center; @children }
 }
 
 component Settings inherits Page {
-    title: "Settings";
-    subtitle: "Changes are saved right away.";
+    title: "Ayarlar";
+    subtitle: "Değişiklikler hemen kaydedilir.";
     Card {
-        Label { text: "Accent colour"; font-weight: 500; }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
+        Heading { text: "Görünüm"; }
+        Label { text: "Vurgu rengi"; }
+        FlexboxLayout {
+            spacing: 12px;
             for c in App.accents: Press {
-                width: 36px;
-                height: 36px;
-                border-radius: 18px;
-                background: c;
-                border-width: c == Theme.p.accent ? 3px : 0px;
-                border-color: Theme.p.text;
-                label: "Accent colour";
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                border-width: self.checked ? 2px : 0px;
+                border-color: Theme.p.on-surface;
+                label: "Vurgu rengi";
                 checkable: true;
-                checked: c == Theme.p.accent;
+                checked: c == Theme.p.seed;
                 clicked => { App.set-accent(c); }
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: c;
+                    if c == Theme.p.seed: Check { color: Theme.p.on-primary; }
+                }
             }
         }
+        Divider { }
+        EntryRow { label: "Özel renk"; placeholder: App.accent-hex; action: "Uygula"; entered(t) => { App.set-accent-hex(t); } }
     }
     Card {
-        Label { text: "Background service"; font-weight: 500; }
-        Muted { text: "Starts with the computer and works for every app. Removing it also restores the normal DNS."; }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
-            Button { label: "Run setup again"; clicked => { App.open-setup(); } }
-            Button { label: "Remove"; clicked => { App.uninstall(); } }
+        Heading { text: "Arka plan servisi"; }
+        SettingRow {
+            name: "Kurulum";
+            detail: "Bağlantıyı yeniden test eder, DNS sunucusunu ve stratejiyi seçer.";
+            Button { label: "Başlat"; clicked => { App.open-setup(); } }
+        }
+        Divider { }
+        SettingRow {
+            name: "Servisi kaldır";
+            detail: "Servis bilgisayarla birlikte başlar ve tüm uygulamalarda çalışır. Kaldırırsanız normal DNS'inize dönülür.";
+            Button { danger: true; label: "Kaldır"; clicked => { App.uninstall(); } }
         }
     }
-}
-
-component NavPill inherits Rectangle {
-    in property <bool> active;
-    in property <string> icon;
-    width: 56px;
-    height: 32px;
-    border-radius: 16px;
-    background: root.active ? Theme.p.pill : transparent;
-    animate background { duration: 150ms; }
-    Icon { color: root.active ? Theme.p.accent : Theme.p.muted; commands: root.icon; }
+    Card {
+        Heading { text: "Ağ"; }
+        SettingRow {
+            name: "DNS sunucusu";
+            detail: App.dns-name;
+            Button { label: "Değiştir"; clicked => { App.page = 1; } }
+        }
+        Divider { }
+        SettingRow { name: "Paket altyapısı"; detail: "nftables ve NFQUEUE"; }
+    }
 }
 
 component NavItem inherits Press {
@@ -429,19 +673,34 @@ component NavItem inherits Press {
     property <bool> active: App.page == root.index;
     checkable: true;
     checked: root.active;
-    height: root.stacked ? 60px : 44px;
-    border-radius: root.stacked ? 16px : 22px;
+    ink: root.active ? Theme.p.on-primary-container : Theme.p.on-surface-variant;
+    height: root.stacked ? 60px : 56px;
+    border-radius: root.stacked ? 16px : 28px;
+    // around the icon only in the bottom bar
+    layer-y: root.stacked ? 4px : 0px;
+    layer-width: root.stacked ? 64px : self.width;
+    layer-height: root.stacked ? 32px : self.height;
+    background: root.active && !root.stacked ? Theme.p.primary-container : transparent;
+    animate background { duration: 150ms; }
     clicked => { App.page = root.index; }
-    if root.stacked: VerticalLayout {
-        alignment: center;
-        spacing: 4px;
-        HorizontalLayout { alignment: center; NavPill { active: root.active; icon: root.icon; } }
-        Text { text: root.label; font-size: 11px; color: root.active ? Theme.p.text : Theme.p.muted; horizontal-alignment: center; }
+    if root.stacked: Rectangle {
+        Rectangle {
+            y: root.layer-y;
+            width: root.layer-width;
+            height: root.layer-height;
+            border-radius: root.border-radius;
+            background: root.active ? Theme.p.primary-container : transparent;
+            animate background { duration: 150ms; }
+            Icon { color: root.ink; commands: root.icon; }
+        }
+        Text { y: 40px; text: root.label; font-size: 12px; font-weight: 500; color: root.active ? Theme.p.on-surface : Theme.p.on-surface-variant; }
     }
     if !root.stacked: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
         spacing: 12px;
-        VerticalLayout { alignment: center; NavPill { active: root.active; icon: root.icon; } }
-        Text { text: root.label; font-size: 14px; font-weight: 600; color: Theme.p.text; vertical-alignment: center; horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; Icon { color: root.ink; commands: root.icon; } }
+        Text { text: root.label; font-size: 14px; font-weight: 500; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; }
     }
 }
 
@@ -451,50 +710,43 @@ export component MainWindow inherits Window {
     preferred-height: 680px;
     min-width: 340px;
     min-height: 480px;
-    background: Theme.p.canvas;
+    background: Theme.p.surface;
     default-font-size: 14px;
     property <bool> narrow: self.width < 720px;
     property <length> rail: 256px;
     property <length> bar: 72px;
     property <[{label: string, icon: string}]> pages: [
-        { label: "Home", icon: "M4 11 L12 4 L20 11 M6 10 L6 20 L18 20 L18 10" },
+        { label: "Ana Sayfa", icon: "M4 11 L12 4 L20 11 M6 10 L6 20 L18 20 L18 10" },
         { label: "DNS", icon: "M4 5 L20 5 L20 10 L4 10 Z M4 14 L20 14 L20 19 L4 19 Z M7.5 7.5 L8 7.5 M7.5 16.5 L8 16.5" },
-        { label: "Strategies", icon: "M4 6 L20 6 M4 12 L20 12 M4 18 L13 18" },
-        { label: "Settings", icon: "M4 8 L11 8 M17 8 L20 8 M14 5 L14 11 M4 16 L7 16 M13 16 L20 16 M10 13 L10 19" },
+        { label: "Stratejiler", icon: "M4 6 L20 6 M4 12 L20 12 M4 18 L13 18" },
+        { label: "Ayarlar", icon: "M4 8 L11 8 M17 8 L20 8 M14 5 L14 11 M4 16 L7 16 M13 16 L20 16 M10 13 L10 19" },
     ];
 
-    Rectangle {
+    pages-area := Rectangle {
         x: root.narrow || App.setup ? 0px : root.rail;
         y: 0;
         width: parent.width - self.x;
         height: parent.height - (root.narrow && !App.setup ? root.bar : 0px);
-        if App.setup: Setup { width: min(parent.width, 640px); }
-        // a readable column on wide windows
-        if !App.setup && App.page == 0: Dashboard { }
-        if !App.setup && App.page == 1: Dns { width: min(parent.width, 860px); }
-        if !App.setup && App.page == 2: Profiles { width: min(parent.width, 860px); }
-        if !App.setup && App.page == 3: Settings { width: min(parent.width, 860px); }
+        // ScrollView leaves 12px below its content for a horizontal scrollbar, which would cut the pages off
+        property <length> page-height: self.height + 12px;
+        if App.setup: Setup { y: 0; height: pages-area.page-height; }
+        if !App.setup && App.page == 0: Dashboard { y: 0; height: pages-area.page-height; }
+        if !App.setup && App.page == 1: Dns { y: 0; height: pages-area.page-height; }
+        if !App.setup && App.page == 2: Profiles { y: 0; height: pages-area.page-height; }
+        if !App.setup && App.page == 3: Settings { y: 0; height: pages-area.page-height; }
 
         if App.notice != "": Rectangle {
             width: min(parent.width - 32px, 620px);
-            height: note.preferred-height + 28px;
+            height: max(48px, note.preferred-height + 32px);
             y: parent.height - self.height - 16px;
-            border-radius: 14px;
-            background: Theme.p.pill;
-            border-width: 1px;
-            border-color: Theme.p.border;
+            border-radius: 8px;
+            background: Theme.p.surface-container-highest;
             HorizontalLayout {
-                padding: 14px;
+                padding-left: 16px;
+                padding-right: 8px;
                 spacing: 12px;
-                note := Text { text: App.notice; color: Theme.p.text; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
-                Press {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 12px;
-                    label: "Dismiss";
-                    clicked => { App.dismiss(); }
-                    Icon { width: 12px; height: 12px; commands: "M5 5 L19 19 M19 5 L5 19"; }
-                }
+                note := Text { text: App.notice; color: Theme.p.on-surface; font-size: 14px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
+                VerticalLayout { alignment: center; CloseButton { label: "Kapat"; clicked => { App.dismiss(); } } }
             }
         }
     }
@@ -503,13 +755,13 @@ export component MainWindow inherits Window {
         x: 0;
         width: root.rail;
         height: 100%;
-        background: Theme.p.rail;
+        background: Theme.p.surface-container-low;
         VerticalLayout {
             padding: 12px;
-            padding-top: 32px;
+            padding-top: 24px;
             alignment: start;
-            Text { text: "quietbox"; color: Theme.p.text; font-size: 32px; font-weight: 700; horizontal-alignment: center; }
-            Rectangle { height: 28px; }
+            spacing: 8px;
+            HorizontalLayout { padding-left: 16px; padding-bottom: 16px; Title { text: "quietbox"; } }
             for p[i] in root.pages: NavItem { index: i; label: p.label; icon: p.icon; }
         }
     }
@@ -517,7 +769,7 @@ export component MainWindow inherits Window {
         y: parent.height - self.height;
         height: root.bar;
         width: 100%;
-        background: Theme.p.rail;
+        background: Theme.p.surface-container-low;
         HorizontalLayout {
             padding: 6px;
             for p[i] in root.pages: NavItem { index: i; label: p.label; icon: p.icon; stacked: true; horizontal-stretch: 1; }

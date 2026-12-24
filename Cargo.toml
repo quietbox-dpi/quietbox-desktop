@@ -10,6 +10,7 @@ edition = "2024"
 core-engine = { git = "https://github.com/quietbox-dpi/quietbox-core" }
 dns-resolver = { git = "https://github.com/quietbox-dpi/quietbox-core" }
 blockcheck = { git = "https://github.com/quietbox-dpi/quietbox-core" }
+quietbox-common = { git = "https://github.com/quietbox-dpi/quietbox-common" }
 platform-linux = { path = "crates/platform-linux" }
 tokio = { version = "1.55", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
 socket2 = { version = "0.6", features = ["all"] }

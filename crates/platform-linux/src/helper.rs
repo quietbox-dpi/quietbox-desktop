@@ -55,7 +55,6 @@ impl Helper {
         self.command(&format!("strategy {strategy}")).await
     }
 
-    /// Installs and starts the background service.
     pub async fn install(mut self) -> io::Result<()> {
         self.command("install").await
     }

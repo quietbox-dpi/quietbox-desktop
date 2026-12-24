@@ -1,22 +1,35 @@
-// Colours are computed in palette.rs from the accent; these are the values of the default one.
+// Material 3 roles of a dark scheme. palette.rs computes them from the seed; these are the values of the default one.
 export struct Palette {
-    accent: color,
-    canvas: color,
-    rail: color,
-    pill: color,
-    card: color,
-    border: color,
-    text: color,
-    muted: color,
-    on-accent: color,
+    seed: color,
+    primary: color,
+    on-primary: color,
+    primary-container: color,
+    on-primary-container: color,
+    secondary-container: color,
+    on-secondary-container: color,
+    surface: color,
+    surface-container-low: color,
+    surface-container: color,
+    surface-container-high: color,
+    surface-container-highest: color,
+    on-surface: color,
+    on-surface-variant: color,
+    outline: color,
+    outline-variant: color,
 }
 
 export global Theme {
     in-out property <Palette> p: {
-        accent: #80D4C8, canvas: #0A0F0E, rail: #111A18, pill: #223A36, card: #16211F,
-        border: #2B3F3B, text: #E2ECEA, muted: #93A8A4, on-accent: #06201C,
+        seed: #80D4C8, primary: #80D4C8, on-primary: #0A3731,
+        primary-container: #264C46, on-primary-container: #9CF1E4,
+        secondary-container: #334B47, on-secondary-container: #CCE8E3,
+        surface: #0E1513, surface-container-low: #161D1C, surface-container: #1A2120,
+        surface-container-high: #252B2A, surface-container-highest: #303635,
+        on-surface: #DDE4E1, on-surface-variant: #BEC9C6, outline: #899390, outline-variant: #3F4947,
     };
+    // Material keeps these the same for every seed.
     out property <color> error: #F2B8B5;
+    out property <color> error-container: #8C1D18;
+    out property <color> on-error-container: #F9DEDC;
     out property <color> warn: #E8C37B;
-    out property <length> radius: 20px;
 }

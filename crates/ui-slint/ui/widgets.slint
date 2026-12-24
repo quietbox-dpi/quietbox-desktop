@@ -1,30 +1,43 @@
 import { Theme } from "theme.slint";
 
+// Body Medium
 export component Label inherits Text {
-    color: Theme.p.text;
+    color: Theme.p.on-surface;
     font-size: 14px;
 }
 
 export component Muted inherits Text {
-    color: Theme.p.muted;
-    font-size: 13px;
+    color: Theme.p.on-surface-variant;
+    font-size: 14px;
     wrap: word-wrap;
 }
 
-export component Title inherits Text {
-    color: Theme.p.text;
-    font-size: 26px;
+// Title Medium
+export component Heading inherits Text {
+    color: Theme.p.on-surface;
+    font-size: 16px;
     font-weight: 500;
+}
+
+// Headline Small
+export component Title inherits Text {
+    color: Theme.p.on-surface;
+    font-size: 24px;
     accessible-role: text;
     accessible-label: self.text;
 }
 
-// Clickable area with keyboard focus, shared by every control below.
+// Clickable area with keyboard focus and a state layer, shared by every control below.
 export component Press inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> label;
     in property <bool> checkable;
     in property <bool> checked;
+    // colour of the content, which also tints the state layer
+    in property <color> ink: Theme.p.on-surface;
+    in property <length> layer-y: 0px;
+    in property <length> layer-width: self.width;
+    in property <length> layer-height: self.height;
     callback clicked();
     accessible-role: button;
     accessible-label: root.label;
@@ -47,18 +60,22 @@ export component Press inherits Rectangle {
             clicked => { root.clicked(); }
         }
         Rectangle {
+            y: root.layer-y;
+            width: root.layer-width;
+            height: root.layer-height;
             border-radius: root.border-radius;
-            background: Theme.p.text.with-alpha(ta.pressed ? 0.12 : ta.has-hover ? 0.06 : 0);
+            background: root.ink.with-alpha(ta.pressed ? 0.12 : ta.has-hover ? 0.08 : 0);
             border-width: fs.has-focus ? 2px : 0px;
-            border-color: Theme.p.text;
+            border-color: Theme.p.on-surface;
+            animate background { duration: 100ms; }
         }
     }
 }
 
 export component Icon inherits Path {
-    in property <color> color: Theme.p.text;
-    width: 22px;
-    height: 22px;
+    in property <color> color: Theme.p.on-surface;
+    width: 24px;
+    height: 24px;
     viewbox-width: 24;
     viewbox-height: 24;
     stroke: root.color;
@@ -66,24 +83,62 @@ export component Icon inherits Path {
     stroke-line-cap: round;
 }
 
+export component Check inherits Icon {
+    width: 16px;
+    height: 16px;
+    commands: "M5 12 L10 17 L19 7";
+}
+
+export component Chevron inherits Icon {
+    in property <bool> up;
+    width: 20px;
+    height: 20px;
+    commands: root.up ? "M6 15 L12 9 L18 15" : "M6 9 L12 15 L18 9";
+}
+
+// An arc, turning while busy. Path itself insets the stroke.
+export component Ring inherits Path {
+    in property <bool> busy;
+    in property <angle> arc;
+    property <float> c: self.width / 2px;
+    property <angle> start: root.busy ? 360deg * mod(animation-tick() / 1.4s, 1) : -90deg;
+    property <angle> sweep: root.busy ? 90deg : root.arc;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+    stroke: Theme.p.primary;
+    stroke-line-cap: round;
+    visible: root.sweep > 0deg;
+    MoveTo { x: root.c + root.c * cos(root.start); y: root.c + root.c * sin(root.start); }
+    ArcTo {
+        x: root.c + root.c * cos(root.start + root.sweep);
+        y: root.c + root.c * sin(root.start + root.sweep);
+        radius-x: root.c;
+        radius-y: root.c;
+        sweep: true;
+        large-arc: root.sweep > 180deg;
+    }
+}
+
+// Tonal unless one of the flags is set.
 export component Button inherits Press {
     in property <bool> primary;
     in property <bool> outlined;
+    in property <bool> danger;
     in property <string> icon;
-    property <color> ink: root.primary ? Theme.p.on-accent : root.outlined ? Theme.p.accent : Theme.p.text;
+    ink: root.primary ? Theme.p.on-primary : root.outlined ? Theme.p.primary : root.danger ? Theme.on-error-container : Theme.p.on-secondary-container;
     height: 40px;
     min-width: 72px;
     horizontal-stretch: 0;
     border-radius: 20px;
-    opacity: root.enabled ? 1 : 0.4;
-    background: root.primary ? Theme.p.accent : root.outlined ? transparent : Theme.p.pill;
+    opacity: root.enabled ? 1 : 0.38;
+    background: root.primary ? Theme.p.primary : root.outlined ? transparent : root.danger ? Theme.error-container : Theme.p.secondary-container;
     border-width: root.outlined ? 1px : 0px;
-    border-color: Theme.p.muted;
+    border-color: Theme.p.outline-variant;
     HorizontalLayout {
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 10px;
-        if root.icon != "": VerticalLayout { alignment: center; Icon { width: 16px; height: 16px; color: root.ink; commands: root.icon; } }
+        padding-left: root.icon == "" ? 24px : 16px;
+        padding-right: 24px;
+        spacing: 8px;
+        if root.icon != "": VerticalLayout { alignment: center; Icon { width: 18px; height: 18px; color: root.ink; commands: root.icon; } }
         Text {
             text: root.label;
             font-size: 14px;
@@ -96,55 +151,147 @@ export component Button inherits Press {
     }
 }
 
+export component Switch inherits Press {
+    accessible-role: switch;
+    checkable: true;
+    ink: root.checked ? Theme.p.on-primary : Theme.p.on-surface;
+    width: 52px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: root.checked ? 0px : 2px;
+    border-color: Theme.p.outline;
+    opacity: root.enabled ? 1 : 0.38;
+    background: root.checked ? Theme.p.primary : Theme.p.surface-container-highest;
+    animate background { duration: 150ms; }
+    Rectangle {
+        x: (root.checked ? 36px : 16px) - self.width / 2;
+        width: root.checked ? 24px : 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.checked ? Theme.p.on-primary : Theme.p.outline;
+        animate x, width { duration: 150ms; easing: ease-out; }
+    }
+}
+
+export component CloseButton inherits Press {
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    ink: Theme.p.on-surface-variant;
+    Icon { width: 14px; height: 14px; color: root.ink; commands: "M5 5 L19 19 M19 5 L5 19"; }
+}
+
 export component Pill inherits Rectangle {
     in property <string> text;
-    in property <color> tint: Theme.p.accent;
+    in property <color> ink: Theme.p.on-secondary-container;
     height: 24px;
     horizontal-stretch: 0;
     border-radius: 12px;
-    background: root.tint.with-alpha(0.16);
+    background: Theme.p.secondary-container;
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        Text { text: root.text; color: root.tint; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; color: root.ink; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+    }
+}
+
+export component InputChip inherits Rectangle {
+    in property <string> text;
+    callback removed();
+    height: 32px;
+    border-radius: 8px;
+    background: Theme.p.surface-container-high;
+    border-width: 1px;
+    border-color: Theme.p.outline-variant;
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 4px;
+        Text { text: root.text; color: Theme.p.on-surface-variant; font-size: 12px; font-weight: 500; vertical-alignment: center; overflow: elide; }
+        CloseButton { border-radius: 8px; label: "Kaldır: " + root.text; clicked => { root.removed(); } }
     }
 }
 
 export component Card inherits Rectangle {
-    background: Theme.p.card;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.p.border;
+    background: Theme.p.surface-container;
+    border-radius: 16px;
     vertical-stretch: 0;
-    VerticalLayout { padding: 18px; spacing: 12px; @children }
+    VerticalLayout { padding: 16px; spacing: 12px; @children }
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.p.outline-variant;
+}
+
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: Theme.p.primary;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.p.surface-container-highest;
+    Rectangle { x: 0; width: parent.width * root.value; border-radius: 2px; background: root.tint; animate width { duration: 300ms; } }
 }
 
 export component Field inherits Rectangle {
     in property <string> label;
     in property <string> placeholder;
     in property <bool> multiline;
+    // what the field lies on, for the gap in the outline
+    in property <color> surface: Theme.p.surface-container;
     in-out property <string> text <=> input.text;
     callback accepted();
-    height: root.multiline ? max(76px, input.preferred-height + 24px) : 44px;
-    border-radius: 12px;
-    background: Theme.p.canvas;
+    height: root.multiline ? max(80px, input.preferred-height + 32px) : 56px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
     border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Theme.p.accent : Theme.p.border;
-    clip: true;
+    border-color: input.has-focus ? Theme.p.primary : Theme.p.outline;
     forward-focus: input;
-    Muted { x: 14px; y: 12px; width: parent.width - 28px; text: root.placeholder; visible: input.text == ""; overflow: elide; wrap: no-wrap; }
-    input := TextInput {
-        x: 14px;
-        y: 12px;
-        width: parent.width - 28px;
-        height: parent.height - 24px;
-        single-line: !root.multiline;
-        wrap: root.multiline ? word-wrap : no-wrap;
-        color: Theme.p.text;
-        font-size: 14px;
-        selection-background-color: Theme.p.pill;
-        accessible-role: text-input;
-        accessible-label: root.label;
-        accepted => { root.accepted(); }
+    // the space around the text belongs to the field too
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    Rectangle {
+        x: 12px;
+        y: -8px;
+        width: caption.preferred-width + 8px;
+        height: 16px;
+        background: root.surface;
+        caption := Text { text: root.label; font-size: 12px; color: input.has-focus ? Theme.p.primary : Theme.p.on-surface-variant; }
     }
+    Rectangle {
+        x: 16px;
+        y: root.multiline ? 16px : (parent.height - self.height) / 2;
+        width: parent.width - 32px;
+        height: root.multiline ? parent.height - 32px : input.preferred-height;
+        clip: true;
+        Muted { x: 0; y: 0; width: 100%; text: root.placeholder; visible: input.text == ""; opacity: 0.7; overflow: elide; wrap: no-wrap; }
+        input := TextInput {
+            width: 100%;
+            height: 100%;
+            single-line: !root.multiline;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            color: Theme.p.on-surface;
+            font-size: 14px;
+            selection-background-color: Theme.p.primary-container;
+            selection-foreground-color: Theme.p.on-primary-container;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+export component EntryRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> action: "Ekle";
+    in property <color> surface: Theme.p.surface-container;
+    in-out property <string> text <=> field.text;
+    callback entered(string);
+    function submit() {
+        if root.text != "" { root.entered(root.text); root.text = ""; }
+    }
+    // room for the label on the outline
+    padding-top: 8px;
+    spacing: 12px;
+    field := Field { label: root.label; placeholder: root.placeholder; surface: root.surface; accepted => { root.submit(); } }
+    VerticalLayout { alignment: center; Button { label: root.action; clicked => { root.submit(); } } }
 }

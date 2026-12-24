@@ -13,6 +13,7 @@ core-engine.workspace = true
 dns-resolver.workspace = true
 slint = "1.19"
 platform-linux.workspace = true
+quietbox-common.workspace = true
 tokio.workspace = true
 
 [build-dependencies]

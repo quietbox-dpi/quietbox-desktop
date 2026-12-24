@@ -1,15 +1,15 @@
 //! Owns the configuration, which the background service follows. The UI sends commands and gets
 //! properties back.
-use crate::{App, DnsRow, Link, MainWindow, Phase, ProfileRow, SiteRow, Theme, palette};
+use crate::{App, CategoryRow, DnsOption, DnsRow, Link, MainWindow, Phase, ProfileRow, SiteRow, Theme, palette, turkish::{self, SCAN_PROFILE}};
 use blockcheck::{Event, Report, Route, Runner, Status};
-use core_engine::{config::{Config, Profile, clean_domain}, strategy::{Kind, Strategy}};
+use core_engine::{config::Profile, strategy::{Kind, Split, Strategy}};
 use dns_resolver::{BenchResult, Protocol, Server};
 use platform_linux::{helper::{self, Helper}, service, status};
-use slint::{ComponentHandle, ModelRc, VecModel, Weak};
-use std::{io, path::PathBuf, sync::Arc, time::{Duration, Instant}};
+use quietbox_common::{CUSTOM, Config, clean_domain};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use std::{collections::HashMap, io, path::PathBuf, sync::Arc, time::{Duration, Instant}};
 use tokio::{sync::mpsc::{UnboundedReceiver, UnboundedSender}, task::AbortHandle};
 
-const SCAN_PROFILE: &str = "Automatic";
 /// How long the service gets to notice a change before its state is taken as the answer.
 const SETTLE: Duration = Duration::from_secs(4);
 
@@ -38,6 +38,8 @@ pub enum Cmd {
     CancelScan,
     AddSite(String),
     RemoveSite(String),
+    ToggleCategory(usize),
+    ToggleSite(String),
     SetAccent(String),
     // From background tasks. The number tells results of an abandoned task apart.
     Health(u64, Option<Duration>, bool),
@@ -56,7 +58,6 @@ pub struct Controller {
     ui: Weak<MainWindow>,
     tx: UnboundedSender<Cmd>,
     link: Link,
-    /// Last change of the configuration.
     changed: Instant,
     complaint: String,
     health_id: u64,
@@ -67,14 +68,16 @@ pub struct Controller {
     scan_id: u64,
     phase: Phase,
     results: Vec<BenchResult>,
-    sites: Vec<SiteRow>,
+    /// What the setup found out about a site, and the `state` of its row.
+    checks: HashMap<String, (String, i32)>,
+    /// Sites that every strategy is tried on.
+    blocked: Vec<String>,
 }
 
 impl Controller {
     pub fn new(config: Config, path: PathBuf, ui: Weak<MainWindow>, tx: UnboundedSender<Cmd>) -> Self {
-        let sites = config.test_domains.iter().map(|d| site(d, "", 0)).collect();
         Controller {
-            config, path, ui, tx, sites,
+            config, path, ui, tx, checks: HashMap::new(), blocked: vec![],
             link: Link::Disconnected, changed: Instant::now(), complaint: String::new(),
             health_id: 0, health_due: Instant::now(), was_enabled: false,
             scan: None, scan_id: 0, phase: Phase::Idle, results: vec![],
@@ -113,37 +116,66 @@ impl Controller {
         self.health_id += 1;
         self.complaint.clear();
         if let Err(e) = self.config.save(&self.path) {
-            self.notice(format!("Settings could not be saved: {e}"));
+            self.notice(format!("Ayarlar kaydedilemedi: {}", turkish::error(e)));
         }
         self.show();
     }
 
-    /// Sends everything derived from the configuration to the UI.
     fn show(&self) {
         let c = &self.config;
         let accent = palette::parse(&c.accent);
         let _ = self.ui.upgrade_in_event_loop(move |ui| ui.global::<Theme>().set_p(palette::palette(accent)));
         let profiles: Vec<ProfileRow> = c.profiles.iter().map(|p| ProfileRow {
-            name: (&p.name).into(),
+            name: turkish::shown_profile(&p.name).into(),
             strategy: p.strategy.to_string().into(),
             domains: p.domains.join(" ").into(),
             active: p.name == c.active,
         }).collect();
-        let servers = self.dns_rows();
-        let sites = self.sites.clone();
-        let active = c.active.clone();
-        let strategy = c.active_profile().map(|p| p.strategy.to_string()).unwrap_or_default();
-        let dns = c.dns_server.parse::<Server>().map_or(c.dns_server.clone(), |s| format!("{} ({})", s.name(), protocol(s.protocol())));
+        let (servers, options): (Vec<_>, Vec<_>) = self.dns_rows().into_iter().unzip();
+        self.show_sites();
+        let active = SharedString::from(turkish::shown_profile(&c.active));
+        let (strategy, mode, count) = c.active_profile()
+            .map(|p| (p.strategy.to_string(), mode(p), p.domains.len() as i32))
+            .unwrap_or_default();
+        let hex = palette::to_hex(accent);
+        let dns = c.dns_server.parse::<Server>().map_or(c.dns_server.clone(), |s| format!("{} {}", s.name(), protocol(s.protocol())));
         self.update(move |a| {
             // Replacing the model rebuilds the editors, so unrelated changes must not do it.
-            if !slint::Model::iter(&a.get_profiles()).eq(profiles.iter().cloned()) {
+            if !a.get_profiles().iter().eq(profiles.iter().cloned()) {
                 a.set_profiles(model(profiles));
             }
+            // first, because a row looks up its options
+            a.set_dns_options(model(options.into_iter().map(model).collect()));
             a.set_servers(model(servers));
-            a.set_sites(model(sites));
-            a.set_profile(active.into());
+            a.set_profile(active);
             a.set_strategy(strategy.into());
+            a.set_mode(mode.into());
+            a.set_domain_count(count);
+            a.set_accent_hex(hex.into());
             a.set_dns_name(dns.into());
+        });
+    }
+
+    fn show_sites(&self) {
+        let categories: Vec<CategoryRow> = self.config.categories.iter().map(|c| CategoryRow {
+            name: turkish::category(&c.name).into(),
+            enabled: c.enabled,
+            active: c.active().count() as i32,
+            total: c.probes.len() as i32,
+            custom: c.name == CUSTOM,
+        }).collect();
+        let sites: Vec<SiteRow> = self.config.categories.iter().enumerate().flat_map(|(i, c)| c.probes.iter().map(move |p| (i, c, p))).map(|(i, c, p)| {
+            let (status, state) = self.checks.get(&p.domain).cloned().unwrap_or_default();
+            SiteRow { category: i as i32, domain: (&p.domain).into(), enabled: c.enabled && p.enabled, status: status.into(), state }
+        }).collect();
+        self.update(move |a| {
+            // Replacing a model rebuilds its rows, which would close the open categories.
+            if let Some(m) = changed(a.get_categories(), categories) {
+                a.set_categories(m);
+            }
+            if let Some(m) = changed(a.get_sites(), sites) {
+                a.set_sites(m);
+            }
         });
     }
 
@@ -153,32 +185,63 @@ impl Controller {
         v
     }
 
-    fn dns_rows(&self) -> Vec<DnsRow> {
-        let best = dns_resolver::recommend(&self.results).map(|r| r.spec.clone());
+    /// One row per provider, and one per custom server.
+    fn dns_rows(&self) -> Vec<(DnsRow, Vec<DnsOption>)> {
+        let best = dns_resolver::recommend(&self.results).map(|r| &r.spec);
         let slowest = self.results.iter().filter_map(|r| r.latency).max().unwrap_or(Duration::ZERO).as_secs_f32();
-        let mut rows: Vec<(bool, Option<Duration>, DnsRow)> = self.dns_specs().into_iter().filter_map(|spec| {
-            let server: Server = spec.parse().ok()?;
+        let mut groups: Vec<(String, Vec<DnsOption>)> = vec![];
+        for spec in self.dns_specs() {
+            let Ok(server) = spec.parse::<Server>() else { continue };
             let r = self.results.iter().find(|r| r.spec == spec);
-            let latency = r.and_then(|r| r.latency);
-            let poisoned = r.is_some_and(|r| r.poisoned);
-            let row = DnsRow {
-                name: server.name().into(),
+            let name = if self.config.dns_custom.contains(&spec) { spec.clone() } else { server.name().to_string() };
+            let option = DnsOption {
                 protocol: protocol(server.protocol()).into(),
-                latency: latency.map(ms).unwrap_or_default().into(),
-                bar: latency.map_or(0.0, |l| l.as_secs_f32() / slowest.max(f32::EPSILON)),
-                poisoned,
-                failed: r.is_some() && latency.is_none(),
+                latency: r.and_then(|r| r.latency).map(ms).unwrap_or_default().into(),
+                poisoned: r.is_some_and(|r| r.poisoned),
+                failed: r.is_some_and(|r| r.latency.is_none()),
                 selected: self.config.dns_server == spec,
-                best: best.as_ref() == Some(&spec),
-                custom: self.config.dns_custom.contains(&spec),
                 spec: spec.into(),
             };
-            Some((poisoned || latency.is_none(), latency, row))
+            match groups.iter_mut().find(|g| g.0 == name) {
+                Some(g) => g.1.push(option),
+                None => groups.push((name, vec![option])),
+            }
+        }
+        // servers without a usable answer last
+        let rank = |o: &DnsOption| {
+            let latency = self.results.iter().find(|r| o.spec == r.spec).and_then(|r| r.latency);
+            (o.poisoned || latency.is_none(), latency)
+        };
+        let mut rows: Vec<_> = groups.into_iter().filter_map(|(name, options)| {
+            let shown = options.iter().find(|o| o.selected).or(options.iter().min_by_key(|o| rank(o)))?.clone();
+            let rank = rank(&shown);
+            let detail: Vec<_> = options.iter().filter(|o| o.failed || o.latency != "").map(|o| {
+                if o.poisoned {
+                    format!("{}: müdahale var", o.protocol)
+                } else if o.failed {
+                    format!("{}: yanıt yok", o.protocol)
+                } else {
+                    format!("{} {}", o.protocol, o.latency)
+                }
+            }).collect();
+            let row = DnsRow {
+                bar: rank.1.map_or(0.0, |l| l.as_secs_f32() / slowest.max(f32::EPSILON)),
+                best: options.iter().any(|o| best.is_some_and(|b| o.spec == b)),
+                custom: self.config.dns_custom.iter().any(|s| shown.spec == s),
+                detail: detail.join(" · ").into(),
+                name: name.into(),
+                spec: shown.spec,
+                latency: shown.latency,
+                poisoned: shown.poisoned,
+                failed: shown.failed,
+                selected: shown.selected,
+            };
+            Some((rank, (row, options)))
         }).collect();
         if !self.results.is_empty() {
-            rows.sort_by_key(|r| (r.0, r.1));
+            rows.sort_by_key(|r| r.0);
         }
-        rows.into_iter().map(|r| r.2).collect()
+        rows.into_iter().map(|r| r.1).collect()
     }
 
     fn set_link(&mut self, link: Link) {
@@ -197,8 +260,8 @@ impl Controller {
             _ if self.changed.elapsed() < SETTLE => Link::Connecting,
             _ => {
                 let text = match state {
-                    Some(status::Status::Error(e)) => format!("The background service has a problem: {e}"),
-                    _ => "The background service is not running. Run setup again in Settings.".into(),
+                    Some(status::Status::Error(e)) => format!("Arka plan servisinde sorun var: {}", turkish::error(e)),
+                    _ => "Arka plan servisi çalışmıyor. Ayarlar'dan kurulumu yeniden başlatın.".into(),
                 };
                 if self.scan.is_none() && text != self.complaint {
                     self.notice(&text);
@@ -224,7 +287,8 @@ impl Controller {
         let (id, tx) = (self.health_id, self.tx.clone());
         let Ok(server) = self.config.dns_server.parse::<Server>() else { return };
         let site = self.config.active_profile().and_then(|p| {
-            self.config.test_domains.iter().find(|d| p.matches(d)).or(p.domains.first()).cloned()
+            let sites: Vec<_> = self.config.probe_domains().into_iter().filter(|d| p.matches(d)).collect();
+            sites.iter().find(|d| **d == self.config.health_site).or(sites.first()).or(p.domains.first()).cloned()
         });
         tokio::spawn(async move {
             let _ = server.lookup("example.com").await; // connection setup
@@ -255,20 +319,20 @@ impl Controller {
         if self.scan.is_some() {
             return;
         }
-        if self.config.test_domains.is_empty() {
-            return self.notice("Add a site first.");
+        let sites = self.config.probe_domains();
+        if sites.is_empty() {
+            return self.notice("Önce en az bir site açın.");
         }
         // The first check must see the network without a bypass, and only one can use the packet queue.
         self.was_enabled = self.config.enabled;
         self.config.enabled = false;
         self.save();
         self.scan_id += 1;
-        for s in &mut self.sites {
-            *s = site(&s.domain, "Waiting", 0);
-        }
+        self.blocked.clear();
+        self.checks = sites.iter().map(|d| (d.clone(), ("Bekliyor".into(), 0))).collect();
         self.show();
         self.set_phase(Phase::Dns);
-        let (id, tx, sites, path, servers) = (self.scan_id, self.tx.clone(), self.config.test_domains.clone(), self.path.clone(), self.servers());
+        let (id, tx, path, servers) = (self.scan_id, self.tx.clone(), self.path.clone(), self.servers());
         self.scan = Some(tokio::spawn(async move {
             let work = async {
                 let stopped = async {
@@ -276,12 +340,12 @@ impl Controller {
                         tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                 };
-                tokio::time::timeout(Duration::from_secs(10), stopped).await.map_err(|_| io::Error::other("the running service does not stop"))?;
+                tokio::time::timeout(Duration::from_secs(10), stopped).await.map_err(|_| io::Error::other("çalışan servis durmuyor"))?;
                 let mut runner = PacketRunner(Helper::start(&path).await?);
                 let results = dns_resolver::benchmark(servers, &sites).await;
                 let best = dns_resolver::recommend(&results).map(|r| r.spec.clone());
                 let _ = tx.send(Cmd::ScanDns(id, results));
-                let best = best.ok_or_else(|| io::Error::other("no DNS server gave usable answers; check the internet connection"))?;
+                let best = best.ok_or_else(|| io::Error::other("hiçbir DNS sunucusundan düzgün yanıt alınamadı; internet bağlantınızı kontrol edin"))?;
                 let server = Arc::new(best.parse().map_err(io::Error::other)?);
                 let events = tx.clone();
                 let report = blockcheck::scan(&sites, server, &blockcheck::packet_candidates(), &mut runner, |e| { let _ = events.send(Cmd::ScanEvent(id, e)); }).await?;
@@ -292,7 +356,6 @@ impl Controller {
         }).abort_handle());
     }
 
-    /// Ends the setup without installing anything.
     fn abandon_scan(&mut self) {
         self.end_scan(Phase::Idle);
         self.config.enabled = self.was_enabled;
@@ -310,27 +373,38 @@ impl Controller {
     fn scan_event(&mut self, e: Event) {
         match e {
             Event::Baseline(d, status) => {
-                self.set_phase(Phase::Sites);
                 self.set_site(&d, status);
+                if status.is_dpi() {
+                    self.blocked.push(d);
+                }
             }
             Event::Probe(d, status) => self.set_site(&d, status),
-            Event::Trying { index, total, strategy } => {
+            Event::Trying { index, total, .. } => {
                 self.set_phase(Phase::Strategies);
+                self.checking(self.blocked.clone());
                 self.update(move |a| {
                     a.set_progress(index as f32 / total as f32);
-                    a.set_trying(format!("{} of {total}: {strategy}", index + 1).into());
+                    a.set_trying(format!("Strateji deneniyor: {} / {total}", index + 1).into());
                 });
             }
         }
     }
 
     fn set_site(&mut self, domain: &str, status: Status) {
-        let state = if status == Status::Ok { 1 } else if status.is_dpi() { 2 } else { 3 };
-        if let Some(s) = self.sites.iter_mut().find(|s| s.domain == domain) {
-            *s = site(domain, &status.to_string(), state);
-        }
-        let sites = self.sites.clone();
-        self.update(move |a| a.set_sites(model(sites)));
+        let (text, state) = match status {
+            Status::Ok => ("Erişilebilir", 1),
+            _ if status.is_dpi() => ("Engelli", 2),
+            // a strategy cannot fix these, so say what it is
+            Status::DnsFailed => ("DNS yanıtı yok", 3),
+            _ => ("IP engelli", 3),
+        };
+        self.checks.insert(domain.into(), (text.into(), state));
+        self.show_sites();
+    }
+
+    fn checking(&mut self, domains: Vec<String>) {
+        self.checks.extend(domains.into_iter().map(|d| (d, ("Kontrol ediliyor".into(), 0))));
+        self.show_sites();
     }
 
     fn scan_done(&mut self, report: io::Result<(Report, Helper)>) {
@@ -338,7 +412,7 @@ impl Controller {
             Ok(r) => r,
             Err(e) => {
                 self.abandon_scan();
-                return self.notice(format!("Setup stopped: {e}"));
+                return self.notice(format!("Kurulum durdu: {}", turkish::error(e)));
             }
         };
         self.end_scan(Phase::Service);
@@ -349,9 +423,14 @@ impl Controller {
         }
         let blocked = report.blocked();
         let unfixable = report.baseline.iter().filter(|b| b.1 != Status::Ok && !b.1.is_dpi()).count();
-        let mut text = match report.profile(SCAN_PROFILE) {
+        // Without domains, for all sites: the tested ones only show what gets past the inspection.
+        let profile = report.winner.map(|(strategy, _)| Profile { name: SCAN_PROFILE.into(), strategy, domains: vec![] });
+        let flags = profile.as_ref().map(|p| p.strategy.to_string()).unwrap_or_default();
+        self.update(move |a| a.set_result_strategy(flags.into()));
+        let mut text = match profile {
             Some(p) => {
-                let text = format!("{}\nOpens {} of {blocked} blocked sites. Saved as the profile \"{SCAN_PROFILE}\".", p.strategy, opened.len());
+                self.config.health_site = opened.first().cloned().unwrap_or_default();
+                let text = format!("Açılan engelli site: {} / {blocked}. \"{}\" profili olarak kaydedildi.", opened.len(), turkish::shown_profile(SCAN_PROFILE));
                 self.config.active = p.name.clone();
                 match self.config.profiles.iter_mut().find(|x| x.name == p.name) {
                     Some(old) => *old = p,
@@ -359,11 +438,11 @@ impl Controller {
                 }
                 text
             }
-            None if blocked == 0 => "No site is blocked by packet inspection, so only the DNS is changed.".into(),
-            None => format!("No strategy opened any of the {blocked} blocked sites. Only the DNS is changed."),
+            None if blocked == 0 => "Paket incelemesiyle engellenen site yok, bu yüzden yalnızca DNS değiştirildi.".into(),
+            None => format!("{blocked} engelli sitenin hiçbiri açılamadı. Yalnızca DNS değiştirildi."),
         };
         if unfixable > 0 {
-            text += &format!("\n{unfixable} failed before any inspection (DNS or address). A strategy cannot fix that.");
+            text += &format!("\n{unfixable} siteye DNS veya IP engeli yüzünden ulaşılamadı. Stratejiler bunu çözemez.");
         }
         self.config.enabled = true;
         self.save();
@@ -374,21 +453,21 @@ impl Controller {
     }
 
     fn save_profile(&mut self, i: Option<usize>, name: String, strategy: String, domains: String) -> Result<(), String> {
-        let name = name.trim().to_string();
+        let name = turkish::stored_profile(name.trim()).to_string();
         if name.is_empty() {
-            return Err("Give the profile a name.".into());
+            return Err("Profile bir ad verin.".into());
         }
-        let strategy: Strategy = strategy.trim().parse().map_err(|e| format!("Strategy: {e}"))?;
+        let strategy: Strategy = strategy.trim().parse().map_err(|e: String| format!("Strateji: {}", turkish::error(e)))?;
         if !matches!(strategy.kind, Kind::Packet(_)) {
-            return Err("Strategy: use the --dpi-desync options.".into());
+            return Err("Strateji: --dpi-desync seçeneklerini kullanın.".into());
         }
         let domains = domains
             .split([' ', ',', '\n'])
             .filter(|d| !d.is_empty())
-            .map(|d| clean_domain(d).ok_or(format!("'{d}' is not a domain.")))
+            .map(|d| clean_domain(d).ok_or(format!("'{d}' geçerli bir alan adı değil.")))
             .collect::<Result<_, _>>()?;
         if self.config.profiles.iter().enumerate().any(|(j, p)| p.name == name && Some(j) != i) {
-            return Err(format!("There already is a profile \"{name}\"."));
+            return Err(format!("\"{}\" adlı bir profil zaten var.", turkish::shown_profile(&name)));
         }
         let new = Profile { name, strategy, domains };
         match i.and_then(|i| self.config.profiles.get_mut(i)) {
@@ -423,7 +502,7 @@ impl Controller {
                 let tx = self.tx.clone();
                 tokio::spawn(async move { let _ = tx.send(Cmd::Uninstalled(helper::uninstall().await)); });
             }
-            Cmd::Uninstalled(Err(e)) => self.notice(format!("The service was not removed: {e}")),
+            Cmd::Uninstalled(Err(e)) => self.notice(format!("Servis kaldırılamadı: {}", turkish::error(e))),
             Cmd::Uninstalled(Ok(())) => {
                 self.config.enabled = false;
                 self.save();
@@ -443,7 +522,7 @@ impl Controller {
             }
             Cmd::Installed(Err(e)) => {
                 self.abandon_scan();
-                self.notice(format!("The service was not installed: {e}"));
+                self.notice(format!("Servis kurulamadı: {}", turkish::error(e)));
             }
             Cmd::Dismiss => self.notice(""),
             Cmd::SelectProfile(i) => {
@@ -454,7 +533,7 @@ impl Controller {
             }
             Cmd::SaveProfile(i, name, strategy, domains) => match self.save_profile(i, name, strategy, domains) {
                 Ok(()) => {
-                    self.notice("Profile saved.");
+                    self.notice("Profil kaydedildi.");
                     self.save();
                 }
                 Err(e) => self.notice(e),
@@ -470,7 +549,10 @@ impl Controller {
             }
             Cmd::Benchmark => {
                 self.update(|a| a.set_benchmarking(true));
-                let (tx, servers, sites) = (self.tx.clone(), self.servers(), self.config.test_domains.clone());
+                let (tx, servers, mut sites) = (self.tx.clone(), self.servers(), self.config.probe_domains());
+                if sites.is_empty() {
+                    sites.push("example.com".into()); // enough to measure the latency
+                }
                 tokio::spawn(async move { let _ = tx.send(Cmd::Benchmarked(dns_resolver::benchmark(servers, &sites).await)); });
             }
             Cmd::Benchmarked(r) => {
@@ -483,12 +565,12 @@ impl Controller {
                 self.save();
             }
             Cmd::AddDns(spec) => match spec.parse::<Server>() {
-                Ok(s) if self.dns_specs().iter().any(|x| x == s.spec()) => self.notice("That server is already listed."),
+                Ok(s) if self.dns_specs().iter().any(|x| x == s.spec()) => self.notice("Bu sunucu zaten listede."),
                 Ok(s) => {
                     self.config.dns_custom.push(s.spec().into());
                     self.save();
                 }
-                Err(e) => self.notice(e),
+                Err(e) => self.notice(turkish::error(e)),
             },
             Cmd::RemoveDns(spec) => {
                 self.config.dns_custom.retain(|s| *s != spec);
@@ -501,27 +583,34 @@ impl Controller {
             }
             Cmd::Scan => self.start_scan(),
             Cmd::CancelScan => {
-                self.sites.iter_mut().for_each(|s| *s = site(&s.domain, "", 0));
+                self.checks.clear();
                 self.abandon_scan();
             }
             Cmd::AddSite(s) => match clean_domain(&s) {
-                Some(d) if !self.config.test_domains.contains(&d) => {
-                    self.sites.push(site(&d, "", 0));
-                    self.config.test_domains.push(d);
-                    self.save();
-                }
-                Some(_) => {}
-                None => self.notice(format!("'{s}' is not a domain.")),
+                Some(d) if self.config.add_probe(d.clone()) => self.save(),
+                Some(d) => self.notice(format!("{d} zaten listede.")),
+                None => self.notice(format!("'{s}' geçerli bir alan adı değil.")),
             },
             Cmd::RemoveSite(d) => {
-                self.sites.retain(|s| s.domain != d);
-                self.config.test_domains.retain(|x| *x != d);
+                self.config.remove_probe(&d);
+                self.checks.remove(&d);
                 self.save();
             }
-            Cmd::SetAccent(c) => {
-                self.config.accent = c;
+            Cmd::ToggleCategory(i) => {
+                self.config.toggle_category(i);
                 self.save();
             }
+            Cmd::ToggleSite(d) => {
+                self.config.toggle_probe(&d);
+                self.save();
+            }
+            Cmd::SetAccent(c) => match palette::parse_hex(&c) {
+                Some(c) => {
+                    self.config.accent = palette::to_hex(c);
+                    self.save();
+                }
+                None => self.notice(format!("'{c}' geçerli bir renk değil. #80D4C8 gibi altı haneli bir kod girin.")),
+            },
             Cmd::Health(id, latency, open) if id == self.health_id => {
                 self.set_link(if open { Link::Bypassing } else { Link::Connected });
                 let text = latency.map(ms).unwrap_or_default();
@@ -534,6 +623,7 @@ impl Controller {
                 self.results = r;
                 self.save();
                 self.set_phase(Phase::Sites);
+                self.checking(self.checks.keys().cloned().collect());
             }
             Cmd::ScanEvent(id, e) if id == self.scan_id => self.scan_event(e),
             Cmd::ScanDone(id, r) if id == self.scan_id => self.scan_done(r),
@@ -547,18 +637,101 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
-fn site(domain: &str, status: &str, state: i32) -> SiteRow {
-    SiteRow { domain: domain.into(), status: status.into(), state }
+/// Puts the rows that differ into `old`, or returns a new model if the number of rows does.
+fn changed<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: Vec<T>) -> Option<ModelRc<T>> {
+    if old.row_count() != new.len() {
+        return Some(model(new));
+    }
+    for (i, row) in new.into_iter().enumerate() {
+        if old.row_data(i).as_ref() != Some(&row) {
+            old.set_row_data(i, row);
+        }
+    }
+    None
 }
 
 fn protocol(p: Protocol) -> &'static str {
     match p {
         Protocol::DoH => "DoH",
         Protocol::DoT => "DoT",
-        Protocol::Plain => "Plain",
+        Protocol::Plain => "Düz DNS",
     }
+}
+
+/// Where the strategy comes from and what it does, such as "Otomatik · Fake + Multidisorder".
+fn mode(p: &Profile) -> String {
+    let split = |s| match s {
+        Split::Multi => "Multisplit",
+        Split::MultiDisorder => "Multidisorder",
+        Split::Faked => "Fakedsplit",
+        Split::FakedDisorder => "Fakeddisorder",
+        Split::HostFake => "Hostfakesplit",
+    };
+    let kind = match &p.strategy.kind {
+        Kind::Packet(s) => s.fake.then_some("Fake").into_iter().chain(s.split.map(split)).collect::<Vec<_>>().join(" + "),
+        Kind::Stream(_) => "Stream split".into(),
+    };
+    format!("{} · {kind}", if p.name == SCAN_PROFILE { "Otomatik" } else { "Özel" })
+}
+
+/// Adds the domains in `text`. What is not a domain stays as typed, for saving to complain about.
+pub fn with_domains(mut list: Vec<SharedString>, text: &str) -> Vec<SharedString> {
+    for d in text.split([' ', ',', '\n']).filter(|d| !d.is_empty()) {
+        let d = clean_domain(d).unwrap_or(d.into()).into();
+        if !list.contains(&d) {
+            list.push(d);
+        }
+    }
+    list
 }
 
 fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis().max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describes_the_mode() {
+        let p = |name: &str, s: &str| Profile { name: name.into(), strategy: s.parse().unwrap(), domains: vec![] };
+        assert_eq!(mode(&p(SCAN_PROFILE, "--dpi-desync=multidisorder")), "Otomatik · Multidisorder");
+        assert_eq!(mode(&p("x", "--dpi-desync=fake,multisplit --dpi-desync-ttl=3")), "Özel · Fake + Multisplit");
+    }
+
+    #[test]
+    fn adds_domains_once() {
+        let v = with_domains(vec!["itch.io".into()], "https://Itch.io/x, discord.com  oops");
+        assert_eq!(v, ["itch.io", "discord.com", "oops"]);
+    }
+
+    #[test]
+    fn keeps_a_model_of_the_same_length() {
+        let old = model(vec![1, 2]);
+        assert!(changed(old.clone(), vec![1, 3]).is_none() && old.iter().eq([1, 3]));
+        assert!(changed(old, vec![1]).unwrap().iter().eq([1]));
+    }
+
+    #[test]
+    fn groups_dns_servers() {
+        let custom = "https://1.1.1.1/other";
+        let config = Config { dns_server: "tls://9.9.9.9".into(), dns_custom: vec![custom.into()], ..Default::default() };
+        let mut c = Controller::new(config, PathBuf::new(), Weak::default(), tokio::sync::mpsc::unbounded_channel().0);
+        let rows: Vec<_> = c.dns_rows().into_iter().map(|r| r.0).collect();
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Cloudflare", "Quad9", "AdGuard", "Google", custom]);
+        // the option in use, or else the first
+        assert_eq!((rows[1].spec.as_str(), rows[1].selected, rows[0].spec.as_str()), ("tls://9.9.9.9", true, "https://1.1.1.1/dns-query"));
+        assert!(rows[4].custom && !rows[0].custom);
+
+        let result = |spec: &str, ms, poisoned| {
+            let s: Server = spec.parse().unwrap();
+            BenchResult { spec: spec.into(), name: s.name().into(), protocol: s.protocol(), latency: Some(Duration::from_millis(ms)), poisoned }
+        };
+        c.results = vec![result("8.8.8.8", 2, true), result("tls://8.8.8.8", 9, false), result("tls://9.9.9.9", 20, false)];
+        let rows: Vec<_> = c.dns_rows().into_iter().map(|r| r.0).collect();
+        // a poisoned answer is not the fastest one
+        assert_eq!((rows[0].name.as_str(), rows[0].spec.as_str(), rows[1].name.as_str()), ("Google", "tls://8.8.8.8", "Quad9"));
+        assert_eq!(rows[0].detail, "DoT 9 ms · Düz DNS: müdahale var");
+    }
 }

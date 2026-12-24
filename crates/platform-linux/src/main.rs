@@ -1,7 +1,8 @@
 //! `quietboxd`: the background service, and the root side of the app's setup.
-use core_engine::{config::{Config, Profile}, engine::Engine};
+use core_engine::{config::Profile, engine::Engine};
 use dns_resolver::{Server, Stub};
 use platform_linux::{firewall::{self, Dns}, queue::{Queue, Shared}, service, status::{self, Status}};
+use quietbox_common::Config;
 use std::{io, net::Ipv6Addr, path::Path, process::{Command, exit}, sync::{Arc, Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, BufReader}, signal::unix::{SignalKind, signal}, task::JoinSet, time::sleep};
 
