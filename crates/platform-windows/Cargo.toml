@@ -1,0 +1,24 @@
+[package]
+name = "platform-windows"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+core-engine.workspace = true
+dns-resolver.workspace = true
+fastrand.workspace = true
+quietbox-common.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+windows-service.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

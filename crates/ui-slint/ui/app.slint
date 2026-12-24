@@ -20,6 +20,7 @@ export global App {
     // the setup screen replaces everything else
     in-out property <bool> setup;
     in property <bool> installed;
+    in property <string> backend;
     in property <Link> link;
     in property <string> notice;
     in property <string> profile;
@@ -349,7 +350,7 @@ component SiteCategory inherits Rectangle {
 
 component Setup inherits Page {
     title: App.installed ? "Kurulum" : "quietbox'a hoş geldiniz";
-    subtitle: "Bağlantınızda nelerin engellendiğini ve bunların nasıl açılacağını bulur. Test ve arka plan servisinin kurulumu için yönetici parolanızı bir kez sorar.";
+    subtitle: "Bağlantınızda nelerin engellendiğini ve bunların nasıl açılacağını bulur. Test ve arka plan servisinin kurulumu için yönetici iznini bir kez sorar.";
     column: 640px;
     property <bool> running: App.phase != Phase.idle && App.phase != Phase.done;
     property <int> step: App.phase == Phase.idle ? 0 : App.phase == Phase.dns ? 1 : App.phase == Phase.sites ? 2 : App.phase == Phase.strategies ? 3 : App.phase == Phase.service ? 4 : 5;
@@ -661,7 +662,7 @@ component Settings inherits Page {
             Button { label: "Değiştir"; clicked => { App.page = 1; } }
         }
         Divider { }
-        SettingRow { name: "Paket altyapısı"; detail: "nftables ve NFQUEUE"; }
+        SettingRow { name: "Paket altyapısı"; detail: App.backend; }
     }
 }
 

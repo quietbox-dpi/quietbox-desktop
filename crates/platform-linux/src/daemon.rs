@@ -1,7 +1,7 @@
 //! `quietboxd`: the background service, and the root side of the app's setup.
+use crate::{firewall::{self, Dns}, queue::{Queue, Shared}, service, status::{self, Status}};
 use core_engine::{config::Profile, engine::Engine};
 use dns_resolver::{Server, Stub};
-use platform_linux::{firewall::{self, Dns}, queue::{Queue, Shared}, service, status::{self, Status}};
 use quietbox_common::Config;
 use std::{io, net::Ipv6Addr, path::Path, process::{Command, exit}, sync::{Arc, Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, BufReader}, signal::unix::{SignalKind, signal}, task::JoinSet, time::sleep};
@@ -9,7 +9,7 @@ use tokio::{io::{AsyncBufReadExt, BufReader}, signal::unix::{SignalKind, signal}
 const USAGE: &str = "usage: quietboxd run --config FILE\n       quietboxd setup --config FILE\n       quietboxd uninstall";
 
 #[tokio::main]
-async fn main() {
+pub async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {

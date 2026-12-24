@@ -52,6 +52,10 @@ const ERRORS: &[(&str, &str)] = &[
     ("invalid DoT host", "Geçersiz DoT sunucusu"),
     ("expected https://…, tls://… or an IP address", "https://…, tls://… veya bir IP adresi girin"),
     ("administrator access was not granted", "yönetici izni verilmedi"),
+    ("WinDivert driver failed to load", "WinDivert sürücüsü yüklenemedi"),
+    ("failed to start elevated helper", "yönetici yardımcısı başlatılamadı"),
+    ("the running service did not stop in time", "çalışan servis durmuyor"),
+    ("unexpected helper process", "beklenmeyen yardımcı süreç"),
     ("this init system is not supported", "bu sistemin servis yöneticisi desteklenmiyor"),
     ("cannot be used in a service file", "servis dosyasında kullanılamıyor"),
     ("no usable firewall", "kullanılabilir güvenlik duvarı yok"),
@@ -62,7 +66,10 @@ const ERRORS: &[(&str, &str)] = &[
     ("settings: ", "ayarlar: "),
     (" is missing", " bulunamadı"),
     ("Permission denied", "İzin verilmedi"),
+    ("Access is denied", "İzin verilmedi"),
     ("No such file or directory", "Dosya veya klasör bulunamadı"),
+    ("The system cannot find the file specified", "Dosya veya klasör bulunamadı"),
+    ("The service cannot be started", "Servis başlatılamadı"),
     ("No space left on device", "Diskte yer kalmadı"),
 ];
 
@@ -108,5 +115,9 @@ mod tests {
         assert_eq!(error("x".parse::<Server>().err().unwrap()), "https://…, tls://… veya bir IP adresi girin");
         assert_eq!(error("tls://a:x".parse::<Server>().err().unwrap()), "Geçersiz DoT portu");
         assert_eq!(error("the strategy of \"a\" is not for packets"), "strateji paketlere uygun değil: \"a\"");
+        assert_eq!(error("WinDivert.dll is missing"), "WinDivert.dll bulunamadı");
+        assert_eq!(error("WinDivert64.sys is missing"), "WinDivert64.sys bulunamadı");
+        assert_eq!(error("WinDivert driver failed to load: Access is denied"), "WinDivert sürücüsü yüklenemedi: İzin verilmedi");
+        assert_eq!(error("failed to start elevated helper"), "yönetici yardımcısı başlatılamadı");
     }
 }

@@ -12,8 +12,12 @@ dns-resolver = { git = "https://github.com/quietbox-dpi/quietbox-core" }
 blockcheck = { git = "https://github.com/quietbox-dpi/quietbox-core" }
 quietbox-common = { git = "https://github.com/quietbox-dpi/quietbox-common" }
 platform-linux = { path = "crates/platform-linux" }
+platform-windows = { path = "crates/platform-windows" }
+fastrand = "2"
 tokio = { version = "1.55", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
 socket2 = { version = "0.6", features = ["all"] }
+windows-service = "0.8"
+windows-sys = "0.59"
 
 [profile.release]
 strip = true

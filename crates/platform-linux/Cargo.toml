@@ -3,11 +3,7 @@ name = "platform-linux"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "quietboxd"
-path = "src/main.rs"
-
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 core-engine.workspace = true
 dns-resolver.workspace = true
 nfq = "0.2"

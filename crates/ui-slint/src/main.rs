@@ -1,7 +1,13 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(unsafe_code)] // not `forbid`: the code Slint generates opts out
 mod controller;
 mod palette;
 mod turkish;
+
+#[cfg(target_os = "linux")]
+pub(crate) use platform_linux as platform;
+#[cfg(target_os = "windows")]
+pub(crate) use platform_windows as platform;
 
 slint::include_modules!();
 
@@ -26,7 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rt = tokio::runtime::Runtime::new()?;
     let ui = MainWindow::new()?;
     let app = ui.global::<App>();
-    app.set_setup(!platform_linux::service::installed());
+    app.set_setup(!platform::service::installed());
+    app.set_backend(platform::BACKEND_NAME.into());
     app.set_accents(ModelRc::new(VecModel::from(palette::ACCENTS.map(|c| slint::Color::from_argb_encoded(0xFF00_0000 | c)).to_vec())));
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

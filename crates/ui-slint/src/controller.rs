@@ -4,7 +4,7 @@ use crate::{App, CategoryRow, DnsOption, DnsRow, Link, MainWindow, Phase, Profil
 use blockcheck::{Event, Report, Route, Runner, Status};
 use core_engine::{config::Profile, strategy::{Kind, Split, Strategy, UdpMode}};
 use dns_resolver::{BenchResult, Protocol, Server};
-use platform_linux::{helper::{self, Helper}, service, status};
+use crate::platform::{helper::{self, Helper}, service, status};
 use quietbox_common::{CUSTOM, Config, clean_domain};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use std::{collections::HashMap, io, path::PathBuf, sync::Arc, time::{Duration, Instant}};

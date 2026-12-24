@@ -1,0 +1,14 @@
+[package]
+name = "quietboxd"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "quietboxd"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform-linux.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+platform-windows.workspace = true
