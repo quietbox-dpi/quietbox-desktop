@@ -609,7 +609,7 @@ impl Controller {
                     self.config.accent = palette::to_hex(c);
                     self.save();
                 }
-                None => self.notice(format!("'{c}' geçerli bir renk değil. #80D4C8 gibi altı haneli bir kod girin.")),
+                None => self.notice(format!("'{c}' geçerli bir renk değil. #9BD48A gibi altı haneli bir kod girin.")),
             },
             Cmd::Health(id, latency, open) if id == self.health_id => {
                 self.set_link(if open { Link::Bypassing } else { Link::Connected });

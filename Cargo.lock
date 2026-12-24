@@ -3770,7 +3770,7 @@ dependencies = [
 [[package]]
 name = "quietbox-common"
 version = "0.1.0"
-source = "git+https://github.com/quietbox-dpi/quietbox-common#7399d75102ded55326ff542b6a1a8847be220016"
+source = "git+https://github.com/quietbox-dpi/quietbox-common#e20b33068c2b621832a7fca36b23a56a25f56491"
 dependencies = [
  "core-engine",
  "serde",

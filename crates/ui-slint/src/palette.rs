@@ -2,9 +2,9 @@
 use crate::Palette;
 use slint::Color;
 
-/// The default accent and the colours designed for it.
-pub const ACCENT: u32 = 0x80D4C8;
-pub const ACCENTS: [u32; 7] = [ACCENT, 0x8AB4F8, 0xB9A7F2, 0xF2A7C3, 0xF0A98A, 0xE6C675, 0x9BD48A];
+pub const ACCENT: u32 = 0x9BD48A;
+const BASE: u32 = 0x80D4C8;
+pub const ACCENTS: [u32; 7] = [ACCENT, BASE, 0x8AB4F8, 0xB9A7F2, 0xF2A7C3, 0xF0A98A, 0xE6C675];
 
 fn color(rgb: u32) -> Color {
     Color::from_argb_encoded(0xFF00_0000 | rgb)
@@ -56,9 +56,9 @@ pub fn to_hex(c: Color) -> String {
     format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue())
 }
 
-/// The default scheme with the hue and saturation of `seed`. Luminance stays, so text is readable with any seed.
+/// The designed scheme with the hue and saturation of `seed`. Luminance stays, so text is readable with any seed.
 pub fn palette(seed: Color) -> Palette {
-    let (base, new) = (hsl(color(ACCENT)), hsl(seed));
+    let (base, new) = (hsl(color(BASE)), hsl(seed));
     let shift = |rgb| {
         let (h, s, _) = hsl(color(rgb));
         let (h, s) = ((h + new.0 - base.0).rem_euclid(360.0), (s * new.1 / base.1).min(1.0));
@@ -73,7 +73,7 @@ pub fn palette(seed: Color) -> Palette {
     };
     Palette {
         seed,
-        primary: shift(0x80D4C8),
+        primary: shift(BASE),
         on_primary: shift(0x0A3731),
         primary_container: shift(0x264C46),
         on_primary_container: shift(0x9CF1E4),
@@ -96,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_seed_gives_the_designed_colours() {
+    fn base_seed_gives_the_designed_colours() {
         let p = palette(parse("#80D4C8"));
         assert_eq!([p.surface, p.surface_container, p.primary_container, p.primary].map(to_hex), ["#0E1513", "#1A2120", "#264C46", "#80D4C8"]);
         assert_eq!([p.on_surface, p.on_surface_variant, p.outline_variant, p.on_primary].map(to_hex), ["#DDE4E1", "#BEC9C6", "#3F4947", "#0A3731"]);
