@@ -46,7 +46,7 @@ pub enum Cmd {
     Benchmarked(Vec<BenchResult>),
     ScanDns(u64, Vec<BenchResult>),
     ScanEvent(u64, Event),
-    ScanDone(u64, io::Result<(Report, Helper)>),
+    ScanDone(u64, Box<io::Result<(Report, Helper)>>),
     /// The text describes what the setup found.
     Installed(io::Result<String>),
     Uninstalled(io::Result<()>),
@@ -215,7 +215,7 @@ impl Controller {
         let mut rows: Vec<_> = groups.into_iter().filter_map(|(name, options)| {
             let shown = options.iter().find(|o| o.selected).or(options.iter().min_by_key(|o| rank(o)))?.clone();
             let rank = rank(&shown);
-            let detail: Vec<_> = options.iter().filter(|o| o.failed || o.latency != "").map(|o| {
+            let detail: Vec<_> = options.iter().filter(|o| o.failed || !o.latency.is_empty()).map(|o| {
                 if o.poisoned {
                     format!("{}: müdahale var", o.protocol)
                 } else if o.failed {
@@ -352,7 +352,7 @@ impl Controller {
                 Ok((report, runner.0))
             };
             let r = work.await;
-            let _ = tx.send(Cmd::ScanDone(id, r));
+            let _ = tx.send(Cmd::ScanDone(id, Box::new(r)));
         }).abort_handle());
     }
 
@@ -626,7 +626,7 @@ impl Controller {
                 self.checking(self.checks.keys().cloned().collect());
             }
             Cmd::ScanEvent(id, e) if id == self.scan_id => self.scan_event(e),
-            Cmd::ScanDone(id, r) if id == self.scan_id => self.scan_done(r),
+            Cmd::ScanDone(id, r) if id == self.scan_id => self.scan_done(*r),
             // from something already stopped
             Cmd::Health(..) | Cmd::ScanDns(..) | Cmd::ScanEvent(..) | Cmd::ScanDone(..) => {}
         }
