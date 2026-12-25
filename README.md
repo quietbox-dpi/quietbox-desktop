@@ -11,7 +11,7 @@ The UI is in Turkish only.
 - `crates/ui-slint`: the app (`quietbox`), written with Slint.
 - `crates/quietboxd`: the background service binary (`quietboxd`), delegating to the active OS backend.
 - `crates/platform-linux`: Linux firewall rules (nftables/iptables), NFQUEUE loop and init service installation.
-- `crates/platform-windows`: Windows WinDivert capture/injection, transparent UDP/53 DNS relay, UAC helper and Windows Service (SCM).
+- `crates/platform-windows`: Windows WinDivert capture/injection, transparent DNS relay (UDP and TCP port 53), UAC helper and Windows Service (SCM).
 - [quietbox-core](https://github.com/quietbox-dpi/quietbox-core): the DPI engine,
   DNS and blockcheck.
 - [quietbox-common](https://github.com/quietbox-dpi/quietbox-common): the config
@@ -55,5 +55,5 @@ After a change in the other repos was pushed:
 - **Windows**:
   - Setup and removing the service request administrator elevation once via UAC. The app itself runs as a normal user.
   - Setup copies `quietboxd.exe`, `WinDivert.dll` and `WinDivert64.sys` to `%ProgramFiles%\quietbox\service\` and registers the `quietbox` Windows Service.
-  - The service follows `%APPDATA%\quietbox\config.toml` live and intercepts UDP/53 DNS transparently without changing network adapter DNS settings.
+  - The service follows `%APPDATA%\quietbox\config.toml` live and intercepts DNS on port 53 (UDP and TCP) transparently without changing network adapter DNS settings.
 - The code is not formatted with rustfmt. Don't run `cargo fmt` on it.

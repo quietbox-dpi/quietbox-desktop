@@ -9,6 +9,8 @@ pub mod daemon;
 #[cfg(target_os = "windows")]
 pub mod dns;
 #[cfg(target_os = "windows")]
+mod dns_tcp;
+#[cfg(target_os = "windows")]
 pub mod helper;
 #[cfg(target_os = "windows")]
 pub mod queue;

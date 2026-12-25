@@ -1,7 +1,8 @@
-//! Transparent system-wide UDP/53 DNS interception via WinDivert.
+//! Transparent system-wide port 53 DNS interception via WinDivert, TCP included (`dns_tcp`).
 //! Outbound DNS queries are answered through `dns_resolver::Server` and injected back as
 //! inbound replies on the same interface, leaving Windows adapter DNS settings untouched.
-use crate::windivert::Handle;
+use crate::{dns_tcp, windivert::{Address, Handle}};
+use core_engine::packet::TcpPacket;
 use dns_resolver::Server;
 use std::{
     io,
@@ -10,7 +11,7 @@ use std::{
 };
 use tokio::{
     runtime::Handle as RtHandle,
-    sync::Semaphore,
+    sync::{Semaphore, mpsc},
 };
 
 const MAX_PACKET: usize = 65535;
@@ -25,9 +26,9 @@ impl Drop for ShutdownOnDrop {
     }
 }
 
-/// Builds the WinDivert filter for outgoing UDP/53 queries, optionally exempting a plain upstream.
+/// Builds the WinDivert filter for outgoing DNS, optionally exempting a plain upstream.
 pub fn filter(except: Option<IpAddr>) -> String {
-    let base = "outbound and !loopback and !impostor and udp and udp.DstPort == 53 and udp.PayloadLength >= 12";
+    let base = "outbound and !loopback and !impostor and ((udp and udp.DstPort == 53 and udp.PayloadLength >= 12) or (tcp and tcp.DstPort == 53))";
     match except {
         None => base.to_string(),
         Some(IpAddr::V4(v4)) => format!("{base} and (ipv6 or ip.DstAddr != {v4})"),
@@ -54,18 +55,27 @@ impl DnsRelay {
         let server = self.server;
         let rt = RtHandle::current();
         let limit = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
-        let result = tokio::task::spawn_blocking(move || pump(handle, server, rt, limit))
-            .await
-            .map_err(io::Error::other)?;
+        let (tcp, packets) = mpsc::channel(MAX_IN_FLIGHT);
+        let injector = handle.clone();
+        let answer_tcp = dns_tcp::serve(packets, server.clone(), limit.clone(), move |raw, addr| {
+            let _ = injector.send(raw, addr);
+        });
+        let pump = tokio::task::spawn_blocking(move || pump(handle, server, rt, limit, tcp));
+        // `pump` owns the channel, so both end together
+        let (result, ()) = tokio::join!(pump, answer_tcp);
         drop(guard);
-        result
+        result.map_err(io::Error::other)?
     }
 }
 
-fn pump(handle: Handle, server: Arc<Server>, rt: RtHandle, limit: Arc<Semaphore>) -> io::Result<()> {
+fn pump(handle: Handle, server: Arc<Server>, rt: RtHandle, limit: Arc<Semaphore>, tcp: mpsc::Sender<dns_tcp::Packet>) -> io::Result<()> {
     let mut buf = vec![0u8; MAX_PACKET];
     while let Some((n, addr)) = handle.recv(&mut buf)? {
         let raw = &buf[..n];
+        if TcpPacket::parse(raw).is_some() {
+            let _ = tcp.try_send((raw.to_vec(), addr)); // if full, the client sends it again
+            continue;
+        }
         let Some(pkt) = parse_udp(raw) else {
             let _ = handle.send(raw, &addr);
             continue;
@@ -87,21 +97,25 @@ fn pump(handle: Handle, server: Arc<Server>, rt: RtHandle, limit: Arc<Semaphore>
             if let Some(payload) = reply
                 && let Some(raw_reply) = build_udp_reply(dst, src, dport, sport, &payload)
             {
-                let mut reply_addr = addr;
-                reply_addr.set_sniffed(false);
-                reply_addr.set_outbound(false);
-                reply_addr.set_loopback(false);
-                reply_addr.set_impostor(true);
-                reply_addr.set_ipv6(dst.is_ipv6());
-                reply_addr.set_ip_checksum(true);
-                reply_addr.set_tcp_checksum(false);
-                reply_addr.set_udp_checksum(true);
-                let _ = handle.send(&raw_reply, &reply_addr);
+                let _ = handle.send(&raw_reply, &inbound(addr, dst.is_ipv6()));
             }
             drop(permit);
         });
     }
     Ok(())
+}
+
+/// The address for a reply with finished checksums to a packet captured with `addr`.
+pub(crate) fn inbound(mut addr: Address, v6: bool) -> Address {
+    addr.set_sniffed(false);
+    addr.set_outbound(false);
+    addr.set_loopback(false);
+    addr.set_impostor(true);
+    addr.set_ipv6(v6);
+    addr.set_ip_checksum(true);
+    addr.set_tcp_checksum(true);
+    addr.set_udp_checksum(true);
+    addr
 }
 
 struct ParsedUdp<'a> {
@@ -267,7 +281,7 @@ fn client_max_udp_payload(query: &[u8]) -> usize {
 }
 
 /// Builds an RFC 1035 SERVFAIL response preserving the query ID, RD bit and question section.
-fn servfail_reply(query: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn servfail_reply(query: &[u8]) -> Option<Vec<u8>> {
     let end = question_end(query)?;
     let mut out = query[..end].to_vec();
     out[2] = 0x80 | (query[2] & 0x79); // QR=1, keep OPCODE and RD
@@ -318,7 +332,7 @@ mod tests {
     #[test]
     fn filter_exempts_only_matching_family() {
         let f = filter(None);
-        assert!(f.contains("udp.DstPort == 53") && !f.contains("DstAddr"));
+        assert!(f.contains("udp.DstPort == 53") && f.contains("tcp.DstPort == 53") && !f.contains("DstAddr"));
         let f4 = filter(Some("8.8.8.8".parse().unwrap()));
         assert!(f4.contains("(ipv6 or ip.DstAddr != 8.8.8.8)"));
         let f6 = filter(Some("2606:4700:4700::1111".parse().unwrap()));

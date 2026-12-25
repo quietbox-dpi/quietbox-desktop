@@ -8,6 +8,7 @@ core-engine.workspace = true
 dns-resolver.workspace = true
 fastrand.workspace = true
 quietbox-common.workspace = true
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
 tokio = { workspace = true, features = ["signal"] }
 windows-service.workspace = true
 windows-sys = { workspace = true, features = [
