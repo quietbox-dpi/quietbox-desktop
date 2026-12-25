@@ -164,6 +164,8 @@ pub fn install(config: &Path) -> io::Result<()> {
             ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(10) },
         ]),
     });
+    // The service reports a failure as a stop with an exit code, which does not count as a crash.
+    let _ = svc.set_failure_actions_on_non_crash_failures(true);
     svc.start::<&str>(&[]).map_err(map_scm)?;
     Ok(())
 }
