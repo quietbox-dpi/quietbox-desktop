@@ -76,6 +76,7 @@ export global App {
     callback set-theme(string);
     callback set-motion(bool);
     callback set-updates(bool);
+    callback check-now();
     callback hide-update();
 
     public function open(page: int) {
@@ -851,11 +852,20 @@ component Settings inherits Page {
     TileList {
         title: @tr("Hakkında");
         RowTile {
+            count: 2;
             title: @tr("Güncellemeleri denetle");
             supporting: @tr("Günde bir kez web sitesine bakar. Bu sürüm: {}", App.version);
             trailing: Trailing.switch;
             on: App.updates;
             clicked => { App.set-updates(!App.updates); }
+        }
+        RowTile {
+            index: 1;
+            count: 2;
+            title: @tr("Şimdi denetle");
+            supporting: @tr("Yeni sürüm olup olmadığına hemen bakar.");
+            trailing: Trailing.none;
+            clicked => { App.check-now(); }
         }
     }
 }

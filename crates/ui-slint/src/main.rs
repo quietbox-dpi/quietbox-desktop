@@ -96,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         on_set_theme(s) => Cmd::SetTheme(s.into());
         on_set_motion(on) => Cmd::SetMotion(on);
         on_set_updates(on) => Cmd::SetUpdates(on);
+        on_check_now() => Cmd::CheckNow;
         on_hide_update() => Cmd::HideUpdate;
     }
     app.on_with_domains(|list, text| ModelRc::new(VecModel::from(controller::with_domains(list.iter().collect(), &text))));

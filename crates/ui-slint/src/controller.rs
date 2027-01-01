@@ -46,6 +46,7 @@ pub enum Cmd {
     SetTheme(String),
     SetMotion(bool),
     SetUpdates(bool),
+    CheckNow,
     HideUpdate,
     // From background tasks. The number tells results of an abandoned task apart.
     Benchmarked(Vec<BenchResult>),
@@ -56,6 +57,8 @@ pub enum Cmd {
     Installed(io::Result<String>),
     Uninstalled(io::Result<()>),
     Checked(Latest),
+    /// The user asked for it, so there is always an answer.
+    CheckedNow(Option<Latest>),
 }
 
 pub struct Controller {
@@ -131,6 +134,14 @@ impl Controller {
                 }
             });
         }
+    }
+
+    fn tell_about(&mut self, latest: Latest) {
+        self.update = latest.version.clone();
+        self.update(move |a| {
+            a.set_changes(model(latest.changes.into_iter().map(Into::into).collect()));
+            a.set_update(latest.version.into());
+        });
     }
 
     fn save_updates(&self) {
@@ -655,11 +666,27 @@ impl Controller {
                 self.updates.checked_now();
                 self.save_updates();
                 if self.updates.on && latest.is_new() && latest.version != self.updates.hidden {
-                    self.update = latest.version.clone();
-                    self.update(move |a| {
-                        a.set_changes(model(latest.changes.into_iter().map(Into::into).collect()));
-                        a.set_update(latest.version.into());
-                    });
+                    self.tell_about(latest);
+                }
+            }
+            Cmd::CheckNow => {
+                self.notice(tr!("Yeni sürüm aranıyor…", "Looking for a new version…", "Поиск новой версии…"));
+                let tx = self.tx.clone();
+                tokio::spawn(async move { let _ = tx.send(Cmd::CheckedNow(update::fetch().await)); });
+            }
+            Cmd::CheckedNow(None) => self.notice(tr!(
+                "Web sitesine ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.",
+                "Could not reach the website. Check your connection and try again.",
+                "Не удалось связаться с сайтом. Проверьте подключение и попробуйте ещё раз.",
+            )),
+            Cmd::CheckedNow(Some(latest)) => {
+                self.updates.checked_now();
+                self.save_updates();
+                if latest.is_new() {
+                    self.notice("");
+                    self.tell_about(latest);
+                } else {
+                    self.notice(tr!("En yeni sürümü kullanıyorsunuz.", "You have the newest version.", "У вас новейшая версия."));
                 }
             }
             Cmd::HideUpdate => {
@@ -804,8 +831,14 @@ mod tests {
         assert_eq!(c.update, "");
         c.handle(latest("v99"));
         assert_eq!(c.update, "v99");
+        c.handle(Cmd::HideUpdate);
         c.handle(Cmd::SetUpdates(false));
         assert!(!new().updates.on);
+        // asked for, so neither the switch nor a hidden version matters
+        c.handle(Cmd::CheckedNow(None));
+        assert_eq!(c.update, "");
+        c.handle(Cmd::CheckedNow(Some(Latest { version: "v99".into(), changes: vec![] })));
+        assert_eq!(c.update, "v99");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

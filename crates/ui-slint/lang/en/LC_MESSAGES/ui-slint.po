@@ -286,3 +286,9 @@ msgstr "Later"
 
 msgid "İndir"
 msgstr "Download"
+
+msgid "Şimdi denetle"
+msgstr "Check now"
+
+msgid "Yeni sürüm olup olmadığına hemen bakar."
+msgstr "Looks for a new version right away."

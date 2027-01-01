@@ -286,3 +286,9 @@ msgstr "Позже"
 
 msgid "İndir"
 msgstr "Скачать"
+
+msgid "Şimdi denetle"
+msgstr "Проверить сейчас"
+
+msgid "Yeni sürüm olup olmadığına hemen bakar."
+msgstr "Сразу проверяет, есть ли новая версия."
