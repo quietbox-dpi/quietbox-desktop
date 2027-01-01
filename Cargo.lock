@@ -3710,7 +3710,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform-linux"
-version = "0.3.0-testing"
+version = "0.4.0-testing"
 dependencies = [
  "core-engine",
  "dns-resolver",
@@ -3721,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "platform-windows"
-version = "0.3.0-testing"
+version = "0.4.0-testing"
 dependencies = [
  "core-engine",
  "dns-resolver",
@@ -3876,7 +3876,7 @@ source = "git+https://github.com/quietbox-dpi/quietbox-common#15c5662ada186e10be
 
 [[package]]
 name = "quietboxd"
-version = "0.3.0-testing"
+version = "0.4.0-testing"
 dependencies = [
  "platform-linux",
  "platform-windows",
@@ -5356,7 +5356,7 @@ dependencies = [
 
 [[package]]
 name = "ui-slint"
-version = "0.3.0-testing"
+version = "0.4.0-testing"
 dependencies = [
  "blockcheck",
  "core-engine",
