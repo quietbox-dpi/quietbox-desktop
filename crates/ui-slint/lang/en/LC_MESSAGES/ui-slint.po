@@ -268,3 +268,21 @@ msgstr "Movement in the whole app. Off is calmer and easier on the computer."
 
 msgid "Bağlantınızda işe yarayan stratejiyi bulur"
 msgstr "Finds the strategy that works on your connection"
+
+msgid "Hakkında"
+msgstr "About"
+
+msgid "Güncellemeleri denetle"
+msgstr "Check for updates"
+
+msgid "Günde bir kez web sitesine bakar. Bu sürüm: {}"
+msgstr "Looks at the website once a day. This version: {}"
+
+msgid "Yeni sürüm: {}"
+msgstr "New version: {}"
+
+msgid "Sonra"
+msgstr "Later"
+
+msgid "İndir"
+msgstr "Download"

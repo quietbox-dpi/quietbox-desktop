@@ -11,6 +11,8 @@ path = "src/main.rs"
 blockcheck.workspace = true
 core-engine.workspace = true
 dns-resolver.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde_json = "1"
 slint = { version = "1.19", features = ["unstable-winit-030"] } # only for the focus of the window and the place of the last click
 sys-locale = "0.3"
 tokio.workspace = true

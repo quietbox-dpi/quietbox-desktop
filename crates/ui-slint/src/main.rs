@@ -5,6 +5,7 @@ mod i18n;
 mod palette;
 mod reveal;
 mod shape;
+mod update;
 
 #[cfg(target_os = "linux")]
 pub(crate) use platform_linux as platform;
@@ -61,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     shape::install(&ui);
     let app = ui.global::<App>();
     app.set_setup(!platform::service::installed());
+    app.set_version(update::VERSION.into());
     app.set_backend(platform::BACKEND_NAME.into());
     app.set_accents(ModelRc::new(VecModel::from(palette::ACCENTS.map(|c| slint::Color::from_argb_encoded(0xFF00_0000 | c)).to_vec())));
 
@@ -93,6 +95,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         on_set_accent_hex(s) => Cmd::SetAccent(s.into());
         on_set_theme(s) => Cmd::SetTheme(s.into());
         on_set_motion(on) => Cmd::SetMotion(on);
+        on_set_updates(on) => Cmd::SetUpdates(on);
+        on_hide_update() => Cmd::HideUpdate;
     }
     app.on_with_domains(|list, text| ModelRc::new(VecModel::from(controller::with_domains(list.iter().collect(), &text))));
     rt.spawn(Controller::new(config, path, ui.as_weak(), tx).run(rx));

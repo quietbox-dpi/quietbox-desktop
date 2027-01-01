@@ -1,6 +1,6 @@
 //! Owns the configuration, which the background service follows. The UI sends commands and gets
 //! properties back.
-use crate::{App, CategoryRow, DnsOption, DnsRow, Link, MainWindow, Motion, Phase, ProfileRow, SiteRow, Theme, palette, reveal, i18n::{self, SCAN_PROFILE, tr}};
+use crate::{App, CategoryRow, DnsOption, DnsRow, Link, MainWindow, Motion, Phase, ProfileRow, SiteRow, Theme, palette, reveal, i18n::{self, SCAN_PROFILE, tr}, update::{self, Latest, Updates}};
 use blockcheck::{Event, Report, Route, Runner, Status, Summary};
 use core_engine::{config::{CUSTOM, Config, Profile, clean_domain}, sites, strategy::{Kind, Split, Strategy, UdpMode}};
 use dns_resolver::{BenchResult, Protocol, Server};
@@ -45,6 +45,8 @@ pub enum Cmd {
     SetAccent(String),
     SetTheme(String),
     SetMotion(bool),
+    SetUpdates(bool),
+    HideUpdate,
     // From background tasks. The number tells results of an abandoned task apart.
     Benchmarked(Vec<BenchResult>),
     ScanDns(u64, Vec<BenchResult>),
@@ -53,6 +55,7 @@ pub enum Cmd {
     /// The text describes what the setup found.
     Installed(io::Result<String>),
     Uninstalled(io::Result<()>),
+    Checked(Latest),
 }
 
 pub struct Controller {
@@ -70,11 +73,15 @@ pub struct Controller {
     results: Vec<BenchResult>,
     checks: HashMap<String, (String, i32)>,
     blocked: Vec<String>,
+    updates: Updates,
+    /// The newer version the user is told about.
+    update: String,
 }
 
 impl Controller {
     pub fn new(config: Config, path: PathBuf, ui: Weak<MainWindow>, tx: UnboundedSender<Cmd>) -> Self {
         Controller {
+            updates: Updates::load(&path), update: String::new(),
             config, path, ui, tx, checks: HashMap::new(), blocked: vec![],
             link: Link::Disconnected, changed: Instant::now(), complaint: String::new(),
             was_enabled: false,
@@ -84,9 +91,16 @@ impl Controller {
 
     pub async fn run(mut self, mut rx: UnboundedReceiver<Cmd>) {
         let installed = service::installed();
-        self.update(move |a| a.set_installed(installed));
+        let updates = self.updates.on;
+        self.update(move |a| {
+            a.set_installed(installed);
+            a.set_updates(updates);
+        });
         self.show();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
+        // more often than once a day, for when the last try failed or the computer slept
+        let mut hour = tokio::time::interval(Duration::from_secs(60 * 60));
+        hour.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 cmd = rx.recv() => match cmd {
@@ -94,6 +108,7 @@ impl Controller {
                     None => return,
                 },
                 _ = tick.tick() => self.refresh(),
+                _ = hour.tick() => self.check_for_update(),
             }
         }
     }
@@ -105,6 +120,23 @@ impl Controller {
     fn notice(&self, text: impl Into<String>) {
         let text = text.into();
         self.update(move |a| a.set_notice(text.into()));
+    }
+
+    fn check_for_update(&self) {
+        if self.updates.due() {
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                if let Some(latest) = update::fetch().await {
+                    let _ = tx.send(Cmd::Checked(latest));
+                }
+            });
+        }
+    }
+
+    fn save_updates(&self) {
+        if let Err(e) = self.updates.save() {
+            self.notice(tr!("Ayarlar kaydedilemedi: {}", "Could not save the settings: {}", "Не удалось сохранить настройки: {}", i18n::error(e)));
+        }
     }
 
     fn save(&mut self) {
@@ -613,6 +645,28 @@ impl Controller {
                     Err(e) => self.notice(tr!("Ayarlar kaydedilemedi: {}", "Could not save the settings: {}", "Не удалось сохранить настройки: {}", i18n::error(e))),
                 }
             }
+            Cmd::SetUpdates(on) => {
+                self.updates.on = on;
+                self.save_updates();
+                self.update(move |a| a.set_updates(on));
+                self.check_for_update();
+            }
+            Cmd::Checked(latest) => {
+                self.updates.checked_now();
+                self.save_updates();
+                if self.updates.on && latest.is_new() && latest.version != self.updates.hidden {
+                    self.update = latest.version.clone();
+                    self.update(move |a| {
+                        a.set_changes(model(latest.changes.into_iter().map(Into::into).collect()));
+                        a.set_update(latest.version.into());
+                    });
+                }
+            }
+            Cmd::HideUpdate => {
+                self.updates.hidden = std::mem::take(&mut self.update);
+                self.save_updates();
+                self.update(|a| a.set_update("".into()));
+            }
             Cmd::SetAccent(c) => match palette::parse_hex(&c) {
                 Some(c) => {
                     self.config.accent = palette::to_hex(c);
@@ -727,6 +781,31 @@ mod tests {
             c.handle(Cmd::SetMotion(on));
             assert_eq!(no_motion(&path).exists(), !on);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn remembers_updates() {
+        let dir = std::env::temp_dir().join(format!("quietbox-updates-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let new = || Controller::new(Config::default(), path.clone(), Weak::default(), tokio::sync::mpsc::unbounded_channel().0);
+        let latest = |version: &str| Cmd::Checked(Latest { version: version.into(), changes: vec![] });
+        let mut c = new();
+        assert!(c.updates.due());
+        c.handle(latest(update::VERSION));
+        assert_eq!((c.update.as_str(), c.updates.due()), ("", false));
+        c.handle(latest("v98"));
+        assert_eq!(c.update, "v98");
+        c.handle(Cmd::HideUpdate);
+        // after a restart
+        let mut c = new();
+        assert!(!c.updates.due());
+        c.handle(latest("v98"));
+        assert_eq!(c.update, "");
+        c.handle(latest("v99"));
+        assert_eq!(c.update, "v99");
+        c.handle(Cmd::SetUpdates(false));
+        assert!(!new().updates.on);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

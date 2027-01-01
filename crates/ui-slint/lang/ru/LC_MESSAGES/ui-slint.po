@@ -268,3 +268,21 @@ msgstr "Все движения в приложении. Без них спок�
 
 msgid "Bağlantınızda işe yarayan stratejiyi bulur"
 msgstr "Находит стратегию, которая работает на вашем подключении"
+
+msgid "Hakkında"
+msgstr "О приложении"
+
+msgid "Güncellemeleri denetle"
+msgstr "Проверять обновления"
+
+msgid "Günde bir kez web sitesine bakar. Bu sürüm: {}"
+msgstr "Раз в день обращается к сайту. Эта версия: {}"
+
+msgid "Yeni sürüm: {}"
+msgstr "Новая версия: {}"
+
+msgid "Sonra"
+msgstr "Позже"
+
+msgid "İndir"
+msgstr "Скачать"

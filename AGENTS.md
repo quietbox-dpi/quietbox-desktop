@@ -22,6 +22,11 @@
 - No raw CLI flags in the Setup progress text or anywhere outside "Teknik detaylar" and the profile editor.
 - Check every UI change in headless renders at both `1000×680` and `400×700`, also in Russian, which is the longest, including scrolled to the bottom.
 
+# Releases
+
+- Set `version` in `Cargo.toml` to that of the tag, as the app compares it with the newest one: `0.4.0-testing` for `v0.4-testing`. Pushing the tag builds the release, and stops if the two differ.
+- Then fill in the release notes, which start with empty headings. The website and the "new version" window in the apps read them once they have items in Turkish and English, in [this form](https://github.com/quietbox-dpi/quietbox-dpi.github.io/blob/main/AGENTS.md#release-notes): `- **Setup is faster:** any explanation`, with a bold title that makes sense alone. Nothing has to be changed on the website.
+
 # Gotchas
 
 - `"Otomatik"` is stored as `Automatic` in the config on purpose. Do not rename the stored key.

@@ -14,6 +14,12 @@ jobs:
     runs-on: ubuntu-22.04 # its old glibc makes the program start on older systems too
     steps:
       - uses: actions/checkout@v7
+      # the app compares its own version with the newest one, and a wrong one would announce what people already have
+      - name: Check that the tag is the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml)
+          [[ "$(sed -E 's/^([0-9]+\.[0-9]+)\.0/\1/' <<< "$version")" == "${GITHUB_REF_NAME#v}" || "$version" == "${GITHUB_REF_NAME#v}" ]] || { echo "::error::Cargo.toml says $version, the tag $GITHUB_REF_NAME"; exit 1; }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig-dev
       # always the newest engine and site list, so neither needs a commit here
       - run: cargo update core-engine quietbox-common
@@ -139,7 +145,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes)
+          cat > notes.md <<'END'
+          <!-- The website and the apps read this. Write items such as "- **Setup is faster:** any explanation".
+          The apps show only the bold titles, so each has to make sense alone.
+          Nobody hears about this release before there are items in Turkish and English. -->
+          ## Yenilikler
+
+
+          ---
+
+          ## What's new
+
+
+          ---
+
+          ## Что нового
+
+
+          ---
+          END
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes-file notes.md)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             args+=(--prerelease)
           fi

@@ -21,6 +21,11 @@ export global App {
     in-out property <bool> setup;
     in property <bool> installed;
     in property <string> backend;
+    in property <string> version;
+    // whether to look for a newer version, and the one to tell about, empty if none
+    in property <bool> updates;
+    in-out property <string> update;
+    in property <[string]> changes;
     in property <Link> link;
     in property <string> notice;
     in property <string> profile;
@@ -70,6 +75,8 @@ export global App {
     callback set-accent-hex(string);
     callback set-theme(string);
     callback set-motion(bool);
+    callback set-updates(bool);
+    callback hide-update();
 
     public function open(page: int) {
         Motion.side = page < root.page ? -1 : 1;
@@ -841,6 +848,75 @@ component Settings inherits Page {
             }
         }
     }
+    TileList {
+        title: @tr("Hakkında");
+        RowTile {
+            title: @tr("Güncellemeleri denetle");
+            supporting: @tr("Günde bir kez web sitesine bakar. Bu sürüm: {}", App.version);
+            trailing: Trailing.switch;
+            on: App.updates;
+            clicked => { App.set-updates(!App.updates); }
+        }
+    }
+}
+
+// Tells about a newer version, over everything else.
+component UpdateDialog inherits Rectangle {
+    property <bool> on-later;
+    property <float> shown: Motion.on ? 0 : 1;
+    init => { root.shown = 1; download.focus(); }
+    animate shown { duration: 300ms; easing: ease-out; enabled: Motion.on; }
+    background: #000000.with-alpha(0.5 * root.shown);
+    TouchArea { scroll-event => { accept } }
+    FocusScope {
+        // nothing below can be reached, so Tab stays between the two buttons
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { App.hide-update(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                root.on-later = !root.on-later;
+                if root.on-later { later.focus(); } else { download.focus(); }
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: min(root.width - 32px, 480px);
+            height: min(root.height - 32px, content.preferred-height);
+            opacity: root.shown;
+            transform-scale: 0.92 + 0.08 * root.shown;
+            border-radius: 28px;
+            background: Theme.p.surface-container-high;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Title { text: @tr("Yeni sürüm: {}", App.update); wrap: word-wrap; }
+                ScrollView {
+                    // it leaves 12px below its content for a horizontal scrollbar
+                    preferred-height: changes.preferred-height + 12px;
+                    min-height: 48px;
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: changes.preferred-height;
+                    changes := VerticalLayout {
+                        width: parent.visible-width;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        for change in App.changes: HorizontalLayout {
+                            spacing: 8px;
+                            Muted { text: "•"; horizontal-stretch: 0; }
+                            Muted { text: change; horizontal-stretch: 1; min-width: 0px; accessible-role: text; accessible-label: self.text; }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    later := Button { outlined: true; label: @tr("Sonra"); clicked => { App.hide-update(); } }
+                    download := Button { primary: true; label: @tr("İndir"); clicked => { Platform.open-url("https://quietbox-dpi.github.io/#download"); App.update = ""; } }
+                }
+            }
+        }
+    }
 }
 
 component NavItem inherits Press {
@@ -981,6 +1057,8 @@ export component MainWindow inherits Window {
             for p[i] in root.pages: NavItem { index: i; label: p.label; icon: p.icon; stacked: true; horizontal-stretch: 1; }
         }
     }
+
+    if App.update != "" && !App.setup: UpdateDialog { }
 
     Image {
         x: 0;
